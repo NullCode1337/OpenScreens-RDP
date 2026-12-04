@@ -141,12 +141,17 @@ struct GraphicsPipeline {
         var pixels: [UInt8]
     }
 
+    private struct ProgressiveContextKey: Hashable {
+        var surfaceID: UInt16
+        var contextID: UInt32
+    }
+
     private var zgfx = ZGFXDecoder()
     private var surfaces: [UInt16: Surface] = [:]
     private var mappings: [UInt16: OutputMapping] = [:]
     private var bitmapCache: [UInt16: CachedBitmap] = [:]
     private var h264Decoders: [UInt16: H264Codec.SurfaceDecoder] = [:]
-    private var progressiveContexts: [UInt32: RemoteFX.ContextState] = [:]
+    private var progressiveContexts: [ProgressiveContextKey: RemoteFX.ContextState] = [:]
     private var totalFramesDecoded: UInt32 = 0
     private var frameHadDamage = false
     private(set) var confirmedVersion: UInt32?
@@ -261,6 +266,7 @@ struct GraphicsPipeline {
             surfaces[surfaceID] = nil
             mappings[surfaceID] = nil
             h264Decoders[surfaceID] = nil
+            progressiveContexts = progressiveContexts.filter { $0.key.surfaceID != surfaceID }
             return nil
 
         case CommandID.mapSurfaceToOutput:
@@ -294,9 +300,9 @@ struct GraphicsPipeline {
             return nil
 
         case CommandID.deleteEncodingContext:
-            _ = try body.u16le("the encoding context surface id")
+            let surfaceID = try body.u16le("the encoding context surface id")
             let contextID = try body.u32le("the deleted codec context id")
-            progressiveContexts[contextID] = nil
+            progressiveContexts[ProgressiveContextKey(surfaceID: surfaceID, contextID: contextID)] = nil
             return nil
 
         case CommandID.startFrame:
@@ -452,9 +458,10 @@ struct GraphicsPipeline {
             throw RDPError.unsupported(String(format: "RDPGFX progressive codec 0x%04x", codecID))
         }
 
-        var context = progressiveContexts[codecContextID] ?? RemoteFX.ContextState()
+        let key = ProgressiveContextKey(surfaceID: surfaceID, contextID: codecContextID)
+        var context = progressiveContexts[key] ?? RemoteFX.ContextState()
         let tiles = try RemoteFX.decodeProgressive(bitmapData, context: &context)
-        progressiveContexts[codecContextID] = context
+        progressiveContexts[key] = context
 
         let opaque = pixelFormat == PixelFormat.xrgb8888
         blitRemoteFXTiles(

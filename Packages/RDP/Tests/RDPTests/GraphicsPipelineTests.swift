@@ -305,4 +305,88 @@ struct GraphicsPipelineTests {
         let decoded = RemoteFX.decodeRLGR(mode: .rlgr1, data: Data([0xC0]), count: 4)
         #expect(decoded == [0, 1, 0, 0])
     }
+
+    @Test func remoteFXUpgradeReadsLL3RawFirstAndDiffPreservesScale() throws {
+        func buildFirst(tileFlags: UInt8) -> Data {
+            var tile = WireWriter()
+            tile.u16le(0xCCC6)
+            var body = WireWriter()
+            body.u8(0); body.u8(0); body.u8(0)
+            body.u16le(0); body.u16le(0)
+            body.u8(tileFlags)
+            body.u8(0)
+            body.u16le(0); body.u16le(0); body.u16le(0); body.u16le(0)
+            tile.u32le(UInt32(6 + body.count))
+            tile.bytes(body.data)
+
+            var regionBody = WireWriter()
+            regionBody.u8(64)
+            regionBody.u16le(1)
+            regionBody.u8(1)
+            regionBody.u8(1)
+            regionBody.u8(0x00) // standard 8x8 LL3
+            regionBody.u16le(1)
+            regionBody.u32le(UInt32(tile.count))
+            regionBody.u16le(0); regionBody.u16le(0); regionBody.u16le(64); regionBody.u16le(64)
+            regionBody.bytes([0x66, 0x66, 0x66, 0x66, 0x66])
+            regionBody.u8(50)
+            for _ in 0..<3 { regionBody.bytes([0x11, 0x11, 0x11, 0x11, 0x11]) }
+            regionBody.bytes(tile.data)
+
+            var stream = WireWriter()
+            stream.u16le(0xCCC4)
+            stream.u32le(UInt32(6 + regionBody.count))
+            stream.bytes(regionBody.data)
+            return stream.data
+        }
+
+        func buildLL3Upgrade() -> Data {
+            // 64 raw 1-bits -> +1 on all 64 LL3 coefficients when LL3 comes first.
+            let yRaw = [UInt8](repeating: 0xFF, count: 8)
+            var tile = WireWriter()
+            tile.u16le(0xCCC7)
+            var body = WireWriter()
+            body.u8(0); body.u8(0); body.u8(0)
+            body.u16le(0); body.u16le(0)
+            body.u8(0xFF) // bitPos -> 0 (numBits = 1)
+            body.u16le(0); body.u16le(UInt16(yRaw.count))
+            body.u16le(0); body.u16le(0)
+            body.u16le(0); body.u16le(0)
+            body.bytes(yRaw)
+            tile.u32le(UInt32(6 + body.count))
+            tile.bytes(body.data)
+
+            var regionBody = WireWriter()
+            regionBody.u8(64)
+            regionBody.u16le(1)
+            regionBody.u8(1)
+            regionBody.u8(0)
+            regionBody.u8(0x00)
+            regionBody.u16le(1)
+            regionBody.u32le(UInt32(tile.count))
+            regionBody.u16le(0); regionBody.u16le(0); regionBody.u16le(64); regionBody.u16le(64)
+            regionBody.bytes([0x66, 0x66, 0x66, 0x66, 0x66])
+            regionBody.bytes(tile.data)
+
+            var stream = WireWriter()
+            stream.u16le(0xCCC4)
+            stream.u32le(UInt32(6 + regionBody.count))
+            stream.bytes(regionBody.data)
+            return stream.data
+        }
+
+        var ctx = RemoteFX.ContextState()
+        let firstTiles = try RemoteFX.decodeProgressive(buildFirst(tileFlags: 0x00), context: &ctx)
+        #expect(firstTiles.count == 1)
+        #expect(Array(firstTiles[0].pixels.prefix(4)) == [128, 128, 128, 0xFF])
+
+        let upgradeTiles = try RemoteFX.decodeProgressive(buildLL3Upgrade(), context: &ctx)
+        #expect(upgradeTiles.count == 1)
+        #expect(Array(upgradeTiles[0].pixels.prefix(4)) == [129, 129, 129, 0xFF])
+
+        // Diff frame with new bitPos=1 and zero delta must preserve prior +1 reference at bitPos=0.
+        let diffTiles = try RemoteFX.decodeProgressive(buildFirst(tileFlags: 0x01), context: &ctx)
+        #expect(diffTiles.count == 1)
+        #expect(Array(diffTiles[0].pixels.prefix(4)) == [129, 129, 129, 0xFF])
+    }
 }

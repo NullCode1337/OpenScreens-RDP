@@ -21,27 +21,41 @@ enum RemoteFX {
 
     /// Persistent tile state across `WBT_TILE_FIRST` and `WBT_TILE_UPGRADE` passes.
     struct TileState {
-        var yCurrent: [Int16]
-        var cbCurrent: [Int16]
-        var crCurrent: [Int16]
+        /// Reference DWT coefficients from committed prior frames (`bitPos = 0` scale).
+        var yRef: [Int32]
+        var cbRef: [Int32]
+        var crRef: [Int32]
+        /// Current progressive pass coefficients at `bitPos` scale.
+        var yPass: [Int16]
+        var cbPass: [Int16]
+        var crPass: [Int16]
         var ySign: [Int8]
         var cbSign: [Int8]
         var crSign: [Int8]
         var yBitPos: [Int]
         var cbBitPos: [Int]
         var crBitPos: [Int]
+        var yDiff: Bool
+        var cbDiff: Bool
+        var crDiff: Bool
         var extrapolate: Bool
 
         init(extrapolate: Bool) {
-            self.yCurrent = [Int16](repeating: 0, count: tileSampleCount)
-            self.cbCurrent = [Int16](repeating: 0, count: tileSampleCount)
-            self.crCurrent = [Int16](repeating: 0, count: tileSampleCount)
+            self.yRef = [Int32](repeating: 0, count: tileSampleCount)
+            self.cbRef = [Int32](repeating: 0, count: tileSampleCount)
+            self.crRef = [Int32](repeating: 0, count: tileSampleCount)
+            self.yPass = [Int16](repeating: 0, count: tileSampleCount)
+            self.cbPass = [Int16](repeating: 0, count: tileSampleCount)
+            self.crPass = [Int16](repeating: 0, count: tileSampleCount)
             self.ySign = [Int8](repeating: 0, count: tileSampleCount)
             self.cbSign = [Int8](repeating: 0, count: tileSampleCount)
             self.crSign = [Int8](repeating: 0, count: tileSampleCount)
             self.yBitPos = [Int](repeating: 0, count: 10)
             self.cbBitPos = [Int](repeating: 0, count: 10)
             self.crBitPos = [Int](repeating: 0, count: 10)
+            self.yDiff = false
+            self.cbDiff = false
+            self.crDiff = false
             self.extrapolate = extrapolate
         }
     }
@@ -93,9 +107,11 @@ enum RemoteFX {
         static let tile: UInt16 = 0xCAC3
     }
 
-    /// Coefficient slice offsets & lengths for `[HL1, LH1, HH1, HL2, LH2, HH2, HL3, LH3, HH3, LL3]`.
+    /// Coefficient slice lengths for `[HL1, LH1, HH1, HL2, LH2, HH2, HL3, LH3, HH3, LL3]`.
     private static let standardBandCounts = [1024, 1024, 1024, 256, 256, 256, 64, 64, 64, 64]
     private static let extrapolateBandCounts = [1023, 1023, 961, 272, 272, 256, 72, 72, 64, 81]
+    /// `[MS-RDPEGFX]` upgrade pass iterates `[LL3, HL3, LH3, HH3, HL2, LH2, HH2, HL1, LH1, HH1]`.
+    private static let upgradeBandOrder = [9, 6, 7, 8, 3, 4, 5, 0, 1, 2]
 
     // MARK: - Progressive Decoder ([MS-RDPEGFX] CAPROGRESSIVE)
 
@@ -252,17 +268,17 @@ enum RemoteFX {
         let key = TileKey(xIdx: xIdx, yIdx: yIdx)
         let isDiff = (flags & 0x01) != 0
         var state = (isDiff ? context.tiles[key] : nil) ?? TileState(extrapolate: extrapolate)
-        state.extrapolate = extrapolate
 
         decodeFirstComponent(
-            yData, quant: qY, prog: nil, extrapolate: extrapolate, diff: isDiff,
-            current: &state.yCurrent, sign: &state.ySign, bitPos: &state.yBitPos)
+            yData, quant: qY, prog: nil, extrapolate: extrapolate, diff: isDiff, prevExtrapolate: state.extrapolate,
+            ref: &state.yRef, pass: &state.yPass, sign: &state.ySign, bitPos: &state.yBitPos, isDiff: &state.yDiff)
         decodeFirstComponent(
-            cbData, quant: qCb, prog: nil, extrapolate: extrapolate, diff: isDiff,
-            current: &state.cbCurrent, sign: &state.cbSign, bitPos: &state.cbBitPos)
+            cbData, quant: qCb, prog: nil, extrapolate: extrapolate, diff: isDiff, prevExtrapolate: state.extrapolate,
+            ref: &state.cbRef, pass: &state.cbPass, sign: &state.cbSign, bitPos: &state.cbBitPos, isDiff: &state.cbDiff)
         decodeFirstComponent(
-            crData, quant: qCr, prog: nil, extrapolate: extrapolate, diff: isDiff,
-            current: &state.crCurrent, sign: &state.crSign, bitPos: &state.crBitPos)
+            crData, quant: qCr, prog: nil, extrapolate: extrapolate, diff: isDiff, prevExtrapolate: state.extrapolate,
+            ref: &state.crRef, pass: &state.crPass, sign: &state.crSign, bitPos: &state.crBitPos, isDiff: &state.crDiff)
+        state.extrapolate = extrapolate
 
         context.tiles[key] = state
         return renderTile(xIdx: xIdx, yIdx: yIdx, state: state, rects: rects)
@@ -303,17 +319,17 @@ enum RemoteFX {
         let key = TileKey(xIdx: xIdx, yIdx: yIdx)
         let isDiff = (flags & 0x01) != 0
         var state = (isDiff ? context.tiles[key] : nil) ?? TileState(extrapolate: extrapolate)
-        state.extrapolate = extrapolate
 
         decodeFirstComponent(
-            yData, quant: qY, prog: progEntry?.y, extrapolate: extrapolate, diff: isDiff,
-            current: &state.yCurrent, sign: &state.ySign, bitPos: &state.yBitPos)
+            yData, quant: qY, prog: progEntry?.y, extrapolate: extrapolate, diff: isDiff, prevExtrapolate: state.extrapolate,
+            ref: &state.yRef, pass: &state.yPass, sign: &state.ySign, bitPos: &state.yBitPos, isDiff: &state.yDiff)
         decodeFirstComponent(
-            cbData, quant: qCb, prog: progEntry?.cb, extrapolate: extrapolate, diff: isDiff,
-            current: &state.cbCurrent, sign: &state.cbSign, bitPos: &state.cbBitPos)
+            cbData, quant: qCb, prog: progEntry?.cb, extrapolate: extrapolate, diff: isDiff, prevExtrapolate: state.extrapolate,
+            ref: &state.cbRef, pass: &state.cbPass, sign: &state.cbSign, bitPos: &state.cbBitPos, isDiff: &state.cbDiff)
         decodeFirstComponent(
-            crData, quant: qCr, prog: progEntry?.cr, extrapolate: extrapolate, diff: isDiff,
-            current: &state.crCurrent, sign: &state.crSign, bitPos: &state.crBitPos)
+            crData, quant: qCr, prog: progEntry?.cr, extrapolate: extrapolate, diff: isDiff, prevExtrapolate: state.extrapolate,
+            ref: &state.crRef, pass: &state.crPass, sign: &state.crSign, bitPos: &state.crBitPos, isDiff: &state.crDiff)
+        state.extrapolate = extrapolate
 
         context.tiles[key] = state
         return renderTile(xIdx: xIdx, yIdx: yIdx, state: state, rects: rects)
@@ -358,13 +374,13 @@ enum RemoteFX {
 
         upgradeComponent(
             srl: ySrl, raw: yRaw, quant: qY, prog: progEntry?.y, extrapolate: state.extrapolate,
-            current: &state.yCurrent, sign: &state.ySign, bitPos: &state.yBitPos)
+            isDiff: state.yDiff, pass: &state.yPass, sign: &state.ySign, bitPos: &state.yBitPos)
         upgradeComponent(
             srl: cbSrl, raw: cbRaw, quant: qCb, prog: progEntry?.cb, extrapolate: state.extrapolate,
-            current: &state.cbCurrent, sign: &state.cbSign, bitPos: &state.cbBitPos)
+            isDiff: state.cbDiff, pass: &state.cbPass, sign: &state.cbSign, bitPos: &state.cbBitPos)
         upgradeComponent(
             srl: crSrl, raw: crRaw, quant: qCr, prog: progEntry?.cr, extrapolate: state.extrapolate,
-            current: &state.crCurrent, sign: &state.crSign, bitPos: &state.crBitPos)
+            isDiff: state.crDiff, pass: &state.crPass, sign: &state.crSign, bitPos: &state.crBitPos)
 
         context.tiles[key] = state
         return renderTile(xIdx: xIdx, yIdx: yIdx, state: state, rects: rects)
@@ -488,42 +504,57 @@ enum RemoteFX {
 
     // MARK: - Component Decode / Upgrade / Render
 
+    private static func bandOffsets(extrapolate: Bool) -> [Int] {
+        let counts = extrapolate ? extrapolateBandCounts : standardBandCounts
+        var offsets = [Int](repeating: 0, count: 10)
+        var running = 0
+        for b in 0..<10 {
+            offsets[b] = running
+            running += counts[b]
+        }
+        return offsets
+    }
+
     private static func decodeFirstComponent(
         _ data: Data,
         quant: QuantTable,
         prog: QuantTable?,
         extrapolate: Bool,
         diff: Bool,
-        current: inout [Int16],
+        prevExtrapolate: Bool,
+        ref: inout [Int32],
+        pass: inout [Int16],
         sign: inout [Int8],
-        bitPos: inout [Int]
+        bitPos: inout [Int],
+        isDiff: inout Bool
     ) {
-        let counts = extrapolate ? extrapolateBandCounts : standardBandCounts
-        let ll3Count = counts[9]
-        var decoded = decodeRLGR(mode: .rlgr1, data: data, count: tileSampleCount)
-        differentialDecodeLL3(&decoded, count: ll3Count)
-
-        if !diff {
-            current = decoded
-            for i in 0..<tileSampleCount {
-                let v = decoded[i]
-                sign[i] = v == 0 ? 0 : (v > 0 ? 1 : -1)
-            }
+        if diff {
+            let prevCounts = prevExtrapolate ? extrapolateBandCounts : standardBandCounts
+            let prevOffsets = bandOffsets(extrapolate: prevExtrapolate)
             for b in 0..<10 {
-                let p = prog?.bands[b] ?? 0
-                bitPos[b] = max(0, quant.bands[b] - 6) + p
+                let shift = bitPos[b]
+                let start = prevOffsets[b]
+                for i in start..<(start + prevCounts[b]) {
+                    ref[i] += Int32(pass[i]) << shift
+                }
             }
         } else {
-            for b in 0..<10 {
-                let p = prog?.bands[b] ?? 0
-                bitPos[b] = max(0, quant.bands[b] - 6) + p
-            }
-            for i in 0..<tileSampleCount {
-                let summed = Int32(current[i]) + Int32(decoded[i])
-                let clamped = Int16(clamping: summed)
-                current[i] = clamped
-                sign[i] = clamped == 0 ? 0 : (clamped > 0 ? 1 : -1)
-            }
+            ref.withUnsafeMutableBufferPointer { $0.update(repeating: 0) }
+        }
+
+        let counts = extrapolate ? extrapolateBandCounts : standardBandCounts
+        var decoded = decodeRLGR(mode: .rlgr1, data: data, count: tileSampleCount)
+        differentialDecodeLL3(&decoded, count: counts[9])
+
+        pass = decoded
+        isDiff = diff
+        for i in 0..<tileSampleCount {
+            let v = decoded[i]
+            sign[i] = v == 0 ? 0 : (v > 0 ? 1 : -1)
+        }
+        for b in 0..<10 {
+            let p = prog?.bands[b] ?? 0
+            bitPos[b] = max(0, quant.bands[b] - 6) + p
         }
     }
 
@@ -533,44 +564,51 @@ enum RemoteFX {
         quant: QuantTable,
         prog: QuantTable?,
         extrapolate: Bool,
-        current: inout [Int16],
+        isDiff: Bool,
+        pass: inout [Int16],
         sign: inout [Int8],
         bitPos: inout [Int]
     ) {
         let counts = extrapolate ? extrapolateBandCounts : standardBandCounts
+        let offsets = bandOffsets(extrapolate: extrapolate)
         var srlDecoder = SRLDecoder(data: srl)
         var rawReader = MSBFirstBitReader(raw)
-        var offset = 0
 
-        for b in 0..<10 {
+        for b in upgradeBandOrder {
+            let bandOffset = offsets[b]
             let bandCount = counts[b]
             let p = prog?.bands[b] ?? 0
             let targetBitPos = max(0, quant.bands[b] - 6) + p
             let prevBitPos = bitPos[b]
             let numBits = prevBitPos - targetBitPos
-            guard numBits > 0 else {
-                offset += bandCount
-                continue
-            }
+            guard numBits > 0 else { continue }
 
-            for i in offset..<(offset + bandCount) {
-                let s = sign[i]
-                if s == 0 {
-                    let val = srlDecoder.readNext(numBits: numBits)
-                    let shifted = Int32(current[i]) << numBits
-                    current[i] = Int16(clamping: shifted + Int32(val))
-                    if val != 0 {
-                        sign[i] = val > 0 ? 1 : -1
-                    }
-                } else {
+            // In original tiles (`!isDiff`), LL3 upgrade bits are always unsigned raw values.
+            if !isDiff && b == 9 {
+                for i in bandOffset..<(bandOffset + bandCount) {
                     let mag = rawReader.readBits(numBits)
-                    let shifted = Int32(current[i]) << numBits
-                    let delta = Int32(mag)
-                    current[i] = Int16(clamping: s > 0 ? (shifted + delta) : (shifted - delta))
+                    let shifted = Int32(pass[i]) << numBits
+                    pass[i] = Int16(clamping: shifted + Int32(mag))
+                }
+            } else {
+                for i in bandOffset..<(bandOffset + bandCount) {
+                    let s = sign[i]
+                    if s == 0 {
+                        let val = srlDecoder.readNext(numBits: numBits)
+                        let shifted = Int32(pass[i]) << numBits
+                        pass[i] = Int16(clamping: shifted + Int32(val))
+                        if val != 0 {
+                            sign[i] = val > 0 ? 1 : -1
+                        }
+                    } else {
+                        let mag = rawReader.readBits(numBits)
+                        let shifted = Int32(pass[i]) << numBits
+                        let delta = Int32(mag)
+                        pass[i] = Int16(clamping: s > 0 ? (shifted + delta) : (shifted - delta))
+                    }
                 }
             }
             bitPos[b] = targetBitPos
-            offset += bandCount
         }
     }
 
@@ -581,13 +619,9 @@ enum RemoteFX {
         rects: [RDPRect]
     ) -> DecodedTile {
         let counts = state.extrapolate ? extrapolateBandCounts : standardBandCounts
-        var yWork = state.yCurrent
-        var cbWork = state.cbCurrent
-        var crWork = state.crCurrent
-
-        applyBitPosShift(&yWork, bitPos: state.yBitPos, bandCounts: counts)
-        applyBitPosShift(&cbWork, bitPos: state.cbBitPos, bandCounts: counts)
-        applyBitPosShift(&crWork, bitPos: state.crBitPos, bandCounts: counts)
+        var yWork = composeForIDWT(ref: state.yRef, pass: state.yPass, bitPos: state.yBitPos, bandCounts: counts)
+        var cbWork = composeForIDWT(ref: state.cbRef, pass: state.cbPass, bitPos: state.cbBitPos, bandCounts: counts)
+        var crWork = composeForIDWT(ref: state.crRef, pass: state.crPass, bitPos: state.crBitPos, bandCounts: counts)
 
         idwt2D(&yWork, extrapolate: state.extrapolate)
         idwt2D(&cbWork, extrapolate: state.extrapolate)
@@ -599,6 +633,26 @@ enum RemoteFX {
             y: Int(yIdx) * tileSize,
             pixels: pixels,
             clipRects: rects)
+    }
+
+    private static func composeForIDWT(
+        ref: [Int32],
+        pass: [Int16],
+        bitPos: [Int],
+        bandCounts: [Int]
+    ) -> [Int16] {
+        var work = [Int16](repeating: 0, count: tileSampleCount)
+        var offset = 0
+        for b in 0..<10 {
+            let count = bandCounts[b]
+            let shift = max(0, bitPos[b])
+            for i in offset..<(offset + count) {
+                let total = ref[i] + (Int32(pass[i]) << shift)
+                work[i] = Int16(clamping: total << 5)
+            }
+            offset += count
+        }
+        return work
     }
 
     // MARK: - Quantization Unpacking & Scaling
@@ -641,20 +695,6 @@ enum RemoteFX {
         for b in 0..<10 {
             let count = counts[b]
             let shift = max(0, quant.bands[b] - 1)
-            if shift > 0 {
-                for i in offset..<(offset + count) {
-                    coeffs[i] = Int16(clamping: Int32(coeffs[i]) << shift)
-                }
-            }
-            offset += count
-        }
-    }
-
-    private static func applyBitPosShift(_ coeffs: inout [Int16], bitPos: [Int], bandCounts: [Int]) {
-        var offset = 0
-        for b in 0..<10 {
-            let count = bandCounts[b]
-            let shift = max(0, bitPos[b] + 5)
             if shift > 0 {
                 for i in offset..<(offset + count) {
                     coeffs[i] = Int16(clamping: Int32(coeffs[i]) << shift)
@@ -716,12 +756,16 @@ enum RemoteFX {
         }
 
         while index < count {
+            if bits.isAtEnd { break }
             if k > 0 {
-                while index < count && bits.readBit() == 0 {
-                    let zeroes = min(1 << k, count - index)
-                    index += zeroes
+                while index < count {
+                    if bits.isAtEnd {
+                        index = count
+                        break
+                    }
+                    if bits.readBit() != 0 { break }
+                    index += min(1 << k, count - index)
                     k = updateParam(&kp, 4)
-                    if bits.isAtEnd && k > 0 { break }
                 }
                 if index < count {
                     let run = min(bits.readBits(k), count - index)
