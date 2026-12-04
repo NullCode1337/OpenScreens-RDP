@@ -304,6 +304,7 @@ public actor RDPClient {
             if reason == .connectionClosed, lastErrorInfo != 0 {
                 reason = .ended(reason: lastErrorInfo)
             }
+            log?("receiveLoop error: \(reason)")
             finish(reason)
         }
     }
@@ -525,7 +526,10 @@ public actor RDPClient {
             let (replies, actions) = try dynamic.receive(message, framebuffer: &fb)
             framebuffer = fb
             dynamicChannels = dynamic
-            for reply in replies { try await sendChannel(channel, reply, showProtocol: false) }
+            for reply in replies {
+                log?("drdynvc out: \(reply.count) bytes")
+                try await sendChannel(channel, reply, showProtocol: false)
+            }
             for action in actions {
                 switch action {
                 case .resize(let width, let height):

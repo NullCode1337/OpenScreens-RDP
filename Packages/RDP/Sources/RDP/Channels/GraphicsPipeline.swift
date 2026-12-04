@@ -36,8 +36,11 @@ struct GraphicsPipeline {
 
     private enum CodecID {
         static let uncompressed: UInt16 = 0x0000
+        static let caVideo: UInt16 = 0x0003
+        static let caProgressive: UInt16 = 0x0009
         static let planar: UInt16 = 0x000A
         static let avc420: UInt16 = 0x000B
+        static let caProgressiveV2: UInt16 = 0x000D
         static let avc444: UInt16 = 0x000E
         static let avc444v2: UInt16 = 0x000F
     }
@@ -143,6 +146,7 @@ struct GraphicsPipeline {
     private var mappings: [UInt16: OutputMapping] = [:]
     private var bitmapCache: [UInt16: CachedBitmap] = [:]
     private var h264Decoders: [UInt16: H264Codec.SurfaceDecoder] = [:]
+    private var progressiveContexts: [UInt32: RemoteFX.ContextState] = [:]
     private var totalFramesDecoded: UInt32 = 0
     private var frameHadDamage = false
     private(set) var confirmedVersion: UInt32?
@@ -286,7 +290,13 @@ struct GraphicsPipeline {
             }
             return nil
 
-        case CommandID.mapSurfaceToWindow, CommandID.mapSurfaceToScaledWindow, CommandID.deleteEncodingContext:
+        case CommandID.mapSurfaceToWindow, CommandID.mapSurfaceToScaledWindow:
+            return nil
+
+        case CommandID.deleteEncodingContext:
+            _ = try body.u16le("the encoding context surface id")
+            let contextID = try body.u32le("the deleted codec context id")
+            progressiveContexts[contextID] = nil
             return nil
 
         case CommandID.startFrame:
@@ -307,9 +317,8 @@ struct GraphicsPipeline {
             return nil
 
         case CommandID.wireToSurface2:
-            _ = try body.u16le("the surface id")
-            let codecID = try body.u16le("the codec id")
-            throw RDPError.unsupported(String(format: "RDPGFX progressive codec 0x%04x", codecID))
+            try handleWireToSurface2(&body, framebuffer: &framebuffer)
+            return nil
 
         case CommandID.solidFill:
             try handleSolidFill(&body, framebuffer: &framebuffer)
@@ -389,6 +398,12 @@ struct GraphicsPipeline {
                 pixels, sourceWidth: destRect.width, to: destRect,
                 on: surfaceID, opaque: opaque, framebuffer: &framebuffer)
 
+        case CodecID.caVideo:
+            let tiles = try RemoteFX.decodeClassic(bitmapData)
+            blitRemoteFXTiles(
+                tiles, originX: destRect.x, originY: destRect.y, maxRect: destRect,
+                on: surfaceID, opaque: opaque, framebuffer: &framebuffer)
+
         case CodecID.avc420, CodecID.avc444, CodecID.avc444v2:
             let mode: H264Codec.Mode
             switch codecID {
@@ -408,17 +423,7 @@ struct GraphicsPipeline {
             }
             guard var surface = surfaces[surfaceID] else { return }
             for region in regions {
-                let rowBytes = region.width * 4
-                var patch = [UInt8](repeating: 0, count: rowBytes * region.height)
-                patch.withUnsafeMutableBytes { dst in
-                    decodedBGRA.withUnsafeBytes { src in
-                        for row in 0..<region.height {
-                            let from = ((region.y + row) * destRect.width + region.x) * 4
-                            dst.baseAddress!.advanced(by: row * rowBytes)
-                                .copyMemory(from: src.baseAddress!.advanced(by: from), byteCount: rowBytes)
-                        }
-                    }
-                }
+                let patch = extractPatch(from: decodedBGRA, sourceWidth: destRect.width, region: region)
                 let surfaceRect = RDPRect(
                     x: destRect.x + region.x, y: destRect.y + region.y,
                     width: region.width, height: region.height)
@@ -430,6 +435,83 @@ struct GraphicsPipeline {
         default:
             throw RDPError.unsupported(String(format: "RDPGFX codec 0x%04x", codecID))
         }
+    }
+
+    private mutating func handleWireToSurface2(
+        _ body: inout WireReader,
+        framebuffer: inout Framebuffer?
+    ) throws {
+        let surfaceID = try body.u16le("the surface id")
+        let codecID = try body.u16le("the codec id")
+        let codecContextID = try body.u32le("the codec context id")
+        let pixelFormat = try body.u8("the pixel format")
+        let dataLength = Int(try body.u32le("the progressive bitmap data length"))
+        let bitmapData = try body.bytes(dataLength, "the progressive bitmap data")
+
+        guard codecID == CodecID.caProgressive || codecID == CodecID.caProgressiveV2 else {
+            throw RDPError.unsupported(String(format: "RDPGFX progressive codec 0x%04x", codecID))
+        }
+
+        var context = progressiveContexts[codecContextID] ?? RemoteFX.ContextState()
+        let tiles = try RemoteFX.decodeProgressive(bitmapData, context: &context)
+        progressiveContexts[codecContextID] = context
+
+        let opaque = pixelFormat == PixelFormat.xrgb8888
+        blitRemoteFXTiles(
+            tiles, originX: 0, originY: 0, maxRect: nil,
+            on: surfaceID, opaque: opaque, framebuffer: &framebuffer)
+    }
+
+    private mutating func blitRemoteFXTiles(
+        _ tiles: [RemoteFX.DecodedTile],
+        originX: Int,
+        originY: Int,
+        maxRect: RDPRect?,
+        on surfaceID: UInt16,
+        opaque: Bool,
+        framebuffer: inout Framebuffer?
+    ) {
+        guard var surface = surfaces[surfaceID] else { return }
+        for tile in tiles {
+            let tileRect = RDPRect(
+                x: originX + tile.x, y: originY + tile.y,
+                width: RemoteFX.tileSize, height: RemoteFX.tileSize)
+            let clips: [RDPRect] = tile.clipRects.isEmpty
+                ? [tileRect]
+                : tile.clipRects.map { RDPRect(x: originX + $0.x, y: originY + $0.y, width: $0.width, height: $0.height) }
+
+            for clip in clips {
+                var target = tileRect.intersection(clip)
+                if let maxRect {
+                    target = target.intersection(maxRect)
+                }
+                guard !target.isEmpty else { continue }
+                let local = RDPRect(
+                    x: target.x - tileRect.x,
+                    y: target.y - tileRect.y,
+                    width: target.width,
+                    height: target.height)
+                let patch = extractPatch(from: tile.pixels, sourceWidth: RemoteFX.tileSize, region: local)
+                surface.blit(patch, sourceWidth: target.width, to: target, opaque: opaque)
+                blitToOutput(surface: surface, rect: target, framebuffer: &framebuffer)
+            }
+        }
+        surfaces[surfaceID] = surface
+    }
+
+    private func extractPatch(from pixels: [UInt8], sourceWidth: Int, region: RDPRect) -> [UInt8] {
+        let rowBytes = region.width * 4
+        var patch = [UInt8](repeating: 0, count: rowBytes * region.height)
+        patch.withUnsafeMutableBytes { dst in
+            pixels.withUnsafeBytes { src in
+                for row in 0..<region.height {
+                    let from = ((region.y + row) * sourceWidth + region.x) * 4
+                    dst.baseAddress!.advanced(by: row * rowBytes)
+                        .copyMemory(from: src.baseAddress!.advanced(by: from), byteCount: rowBytes)
+                }
+            }
+        }
+        return patch
     }
 
     private mutating func handleSolidFill(

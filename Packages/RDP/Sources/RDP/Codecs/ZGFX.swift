@@ -11,6 +11,7 @@ struct ZGFXDecoder {
     private static let descriptorMultipart: UInt8 = 0xE1
 
     private static let flagCompressed: UInt8 = 0x20
+    private static let flagAtFront: UInt8 = 0x40
     private static let flagFlushed: UInt8 = 0x80
     private static let compressionTypeRDP8: UInt8 = 0x04
 
@@ -62,6 +63,8 @@ struct ZGFXDecoder {
 
         if flags & Self.flagFlushed != 0 {
             reset()
+        } else if flags & Self.flagAtFront != 0 {
+            historyIndex = 0
         }
 
         let payload = segment.dropFirst()

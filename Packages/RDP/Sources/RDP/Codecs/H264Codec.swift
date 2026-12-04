@@ -62,6 +62,9 @@ enum H264Codec {
         switch lc {
         case 0:
             let mainData = try r.bytes(firstLength, "the AVC444 main stream")
+            if r.remaining < 4 {
+                return .mainOnly(try parseAVC420(mainData))
+            }
             return .both(main: try parseAVC420(mainData), auxiliary: try parseAVC420(r.rest()))
         case 1:
             let mainData = firstLength > 0 ? try r.bytes(firstLength, "the AVC444 main stream") : r.rest()
@@ -306,6 +309,7 @@ enum H264Codec {
             guard decodeStatus == noErr else {
                 throw RDPError.malformed("H.264 VideoToolbox decode failed (\(decodeStatus))")
             }
+            VTDecompressionSessionWaitForAsynchronousFrames(session)
             let (callbackStatus, pixelBuffer) = box.take()
             guard callbackStatus == noErr, let pixelBuffer else {
                 throw RDPError.malformed("H.264 VideoToolbox output failed (\(callbackStatus))")

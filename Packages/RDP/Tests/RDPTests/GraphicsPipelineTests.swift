@@ -169,4 +169,140 @@ struct GraphicsPipelineTests {
             200, 200, 200, 0xFF, 200, 200, 200, 0xFF,
         ])
     }
+
+    @Test func remoteFXConstantIDWTAndColorMatchStandardAndExtrapolate() {
+        for extrapolate in [false, true] {
+            var y = [Int16](repeating: 0, count: RemoteFX.tileSampleCount)
+            let cb = [Int16](repeating: 0, count: RemoteFX.tileSampleCount)
+            let cr = [Int16](repeating: 0, count: RemoteFX.tileSampleCount)
+            let ll3Count = extrapolate ? 81 : 64
+            let ll3Start = RemoteFX.tileSampleCount - ll3Count
+            for i in ll3Start..<RemoteFX.tileSampleCount {
+                y[i] = 32 // +1 in 11.5 fixed point
+            }
+            RemoteFX.idwt2D(&y, extrapolate: extrapolate)
+            let bgra = RemoteFX.ycbcrToBGRA(y: y, cb: cb, cr: cr)
+            #expect(Array(bgra.prefix(4)) == [129, 129, 129, 0xFF])
+            #expect(Array(bgra.suffix(4)) == [129, 129, 129, 0xFF])
+        }
+    }
+
+    @Test func graphicsPipelineDecodesProgressiveTileFirstAndUpgrade() throws {
+        var channels = DynamicChannels(channel: 1005)
+        var fb: Framebuffer? = Framebuffer(width: 64, height: 64)
+        let create = Data([0x10, 0x02] + Array(GraphicsPipeline.channelName.utf8) + [0])
+        _ = try channels.receive(create, framebuffer: &fb)
+
+        func buildTileFirst(flags: UInt8) -> Data {
+            var tile = WireWriter()
+            tile.u16le(0xCCC6) // WBT_TILE_FIRST
+            var body = WireWriter()
+            body.u8(0); body.u8(0); body.u8(0) // quantIdxY, Cb, Cr
+            body.u16le(0); body.u16le(0)       // xIdx, yIdx
+            body.u8(0)                         // flags
+            body.u8(0)                         // quality index 0
+            body.u16le(0); body.u16le(0); body.u16le(0); body.u16le(0)
+            tile.u32le(UInt32(6 + body.count))
+            tile.bytes(body.data)
+
+            var regionBody = WireWriter()
+            regionBody.u8(64)       // tileSize
+            regionBody.u16le(1)     // numRects
+            regionBody.u8(1)        // numQuant
+            regionBody.u8(1)        // numProgQuant
+            regionBody.u8(flags)    // region flags (0 or REDUCE_EXTRAPOLATE)
+            regionBody.u16le(1)     // numTiles
+            regionBody.u32le(UInt32(tile.count))
+            // TS_RFX_RECT (0, 0, 64, 64)
+            regionBody.u16le(0); regionBody.u16le(0); regionBody.u16le(64); regionBody.u16le(64)
+            // RFX_COMPONENT_CODEC_QUANT: all 6 (0x66)
+            regionBody.bytes([0x66, 0x66, 0x66, 0x66, 0x66])
+            // RFX_PROGRESSIVE_CODEC_QUANT: quality 50, shift +1 on all bands
+            regionBody.u8(50)
+            for _ in 0..<3 { regionBody.bytes([0x11, 0x11, 0x11, 0x11, 0x11]) }
+            regionBody.bytes(tile.data)
+
+            var stream = WireWriter()
+            stream.u16le(0xCCC4) // WBT_REGION
+            stream.u32le(UInt32(6 + regionBody.count))
+            stream.bytes(regionBody.data)
+            return stream.data
+        }
+
+        func buildTileUpgrade() -> Data {
+            var tile = WireWriter()
+            tile.u16le(0xCCC7) // WBT_TILE_UPGRADE
+            var body = WireWriter()
+            body.u8(0); body.u8(0); body.u8(0)
+            body.u16le(0); body.u16le(0)
+            body.u8(0xFF) // full quality
+            body.u16le(0); body.u16le(0)
+            body.u16le(0); body.u16le(0)
+            body.u16le(0); body.u16le(0)
+            tile.u32le(UInt32(6 + body.count))
+            tile.bytes(body.data)
+
+            var regionBody = WireWriter()
+            regionBody.u8(64)
+            regionBody.u16le(1)
+            regionBody.u8(1)
+            regionBody.u8(0)
+            regionBody.u8(0x01)
+            regionBody.u16le(1)
+            regionBody.u32le(UInt32(tile.count))
+            regionBody.u16le(0); regionBody.u16le(0); regionBody.u16le(64); regionBody.u16le(64)
+            regionBody.bytes([0x66, 0x66, 0x66, 0x66, 0x66])
+            regionBody.bytes(tile.data)
+
+            var stream = WireWriter()
+            stream.u16le(0xCCC4)
+            stream.u32le(UInt32(6 + regionBody.count))
+            stream.bytes(regionBody.data)
+            return stream.data
+        }
+
+        func sendWireToSurface2(frameID: UInt32, payload: Data) throws -> [GraphicsPipeline.Action] {
+            var pdus = WireWriter()
+            func appendPDU(_ cmdID: UInt16, _ body: (inout WireWriter) -> Void) {
+                var b = WireWriter()
+                body(&b)
+                pdus.u16le(cmdID)
+                pdus.u16le(0)
+                pdus.u32le(UInt32(8 + b.count))
+                pdus.bytes(b.data)
+            }
+            if frameID == 1 {
+                appendPDU(0x0009) { w in w.u16le(1); w.u16le(64); w.u16le(64); w.u8(0x20) }
+                appendPDU(0x000F) { w in w.u16le(1); w.u16le(0); w.u32le(0); w.u32le(0) }
+            }
+            appendPDU(0x000B) { w in w.u32le(0); w.u32le(frameID) }
+            appendPDU(0x0002) { w in // WIRE_TO_SURFACE_2 (CAPROGRESSIVE)
+                w.u16le(1); w.u16le(0x0009); w.u32le(7); w.u8(0x20)
+                w.u32le(UInt32(payload.count))
+                w.bytes(payload)
+            }
+            appendPDU(0x000C) { w in w.u32le(frameID) }
+
+            var dyn = WireWriter()
+            dyn.u8(0x30); dyn.u8(0x02); dyn.u8(0xE0); dyn.u8(0x04); dyn.bytes(pdus.data)
+            let (_, actions) = try channels.receive(dyn.data, framebuffer: &fb)
+            return actions
+        }
+
+        let actions1 = try sendWireToSurface2(frameID: 1, payload: buildTileFirst(flags: 0x01))
+        #expect(actions1 == [.endFrame(frameID: 1, totalFramesDecoded: 1, hadDamage: true)])
+        #expect(Array(fb!.pixels[0..<4]) == [128, 128, 128, 0xFF])
+
+        let actions2 = try sendWireToSurface2(frameID: 2, payload: buildTileUpgrade())
+        #expect(actions2 == [.endFrame(frameID: 2, totalFramesDecoded: 2, hadDamage: true)])
+        #expect(Array(fb!.pixels[0..<4]) == [128, 128, 128, 0xFF])
+    }
+
+    @Test func remoteFXRLGR1DecodesRunAndValues() {
+        // k = 1, kr = 1: bit 0 = 1 (end RL run), bit 1 = 1 (run of 1 zero),
+        // bit 2 = 0 (+), bit 3 = 0 (vk=0), bit 4 = 0 (mag_rem=0 -> +1),
+        // remaining bits 0 -> k=0 GR zeros at indices 2 and 3.
+        let decoded = RemoteFX.decodeRLGR(mode: .rlgr1, data: Data([0xC0]), count: 4)
+        #expect(decoded == [0, 1, 0, 0])
+    }
 }
