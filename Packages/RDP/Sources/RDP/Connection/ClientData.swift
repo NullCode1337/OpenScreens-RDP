@@ -19,6 +19,7 @@ enum ClientData {
         0x0001      // SUPPORT_ERRINFO_PDU
         | 0x0002    // WANT_32BPP_SESSION
         | 0x0020    // VALID_CONNECTION_TYPE
+        | 0x0100    // SUPPORT_DYNVC_GFX_PROTOCOL
         | 0x0800    // SUPPORT_SKIP_CHANNELJOIN
 
     static func blocks(

@@ -1,15 +1,18 @@
 import Foundation
 
 /// Dynamic virtual channels ([MS-RDPEDYC]), carried on the static channel
-/// `drdynvc`, and the one this client opens on them: display control
-/// ([MS-RDPEDISP]), which is how a desktop is made to fit a window.
+/// `drdynvc`, and the ones this client opens on them: display control
+/// ([MS-RDPEDISP]) and the graphics pipeline ([MS-RDPEGFX]).
 struct DynamicChannels {
     let channel: UInt16
 
     static let displayControlName = "Microsoft::Windows::RDS::DisplayControl"
+    static let graphicsPipelineName = GraphicsPipeline.channelName
 
     private var displayControl: UInt32?
     private var displayCapsReceived = false
+    private var graphicsChannel: UInt32?
+    private var graphics: GraphicsPipeline?
     private var maximumArea = 8192 * 8192
     private var fragments: [UInt32: (total: Int, data: Data)] = [:]
 
@@ -28,6 +31,16 @@ struct DynamicChannels {
 
     /// A message from the server, and the replies to it.
     mutating func receive(_ message: Data) throws -> [[UInt8]] {
+        var unused: Framebuffer?
+        return try receive(message, framebuffer: &unused).replies
+    }
+
+    /// A message from the server, the replies to it, and any graphics pipeline
+    /// actions produced while updating `framebuffer`.
+    mutating func receive(
+        _ message: Data,
+        framebuffer: inout Framebuffer?
+    ) throws -> (replies: [[UInt8]], graphicsActions: [GraphicsPipeline.Action]) {
         var r = WireReader(message)
         let header = try r.u8("a dynamic channel header")
         let command = header >> 4
@@ -42,18 +55,28 @@ struct DynamicChannels {
             w.u8(0x50)
             w.u8(0)
             w.u16le(min(version, 2))
-            return [Array(w.data)]
+            return ([Array(w.data)], [])
 
         case 0x01:  // create
             let id = try Self.readID(&r, size: idSize)
             let name = String(decoding: r.rest().prefix { $0 != 0 }, as: UTF8.self)
-            let accepted = name == Self.displayControlName
-            if accepted { displayControl = id }
+            let isDisplayControl = name == Self.displayControlName
+            let isGraphics = name == Self.graphicsPipelineName
+            let accepted = isDisplayControl || isGraphics
+            if isDisplayControl { displayControl = id }
+            if isGraphics {
+                graphicsChannel = id
+                graphics = GraphicsPipeline()
+            }
             var w = WireWriter(capacity: 12)
             w.u8(0x10 | UInt8(Self.idSizeCode(id)))
             Self.writeID(&w, id)
             w.i32le(accepted ? 0 : Int32(bitPattern: 0xC000_0001))
-            return [Array(w.data)]
+            var replies = [Array(w.data)]
+            if isGraphics {
+                replies.append(Self.wrapData(channelID: id, GraphicsPipeline.capsAdvertisePDU()))
+            }
+            return (replies, [])
 
         case 0x02:  // data, first of several
             let id = try Self.readID(&r, size: idSize)
@@ -64,16 +87,16 @@ struct DynamicChannels {
             default: total = Int(try r.u32le())
             }
             fragments[id] = (total, r.rest())
-            return try complete(id)
+            return try complete(id, framebuffer: &framebuffer)
 
         case 0x03:  // data
             let id = try Self.readID(&r, size: idSize)
             let data = r.rest()
             if fragments[id] != nil {
                 fragments[id]!.data.append(data)
-                return try complete(id)
+                return try complete(id, framebuffer: &framebuffer)
             }
-            return try deliver(id, data)
+            return try deliver(id, data, framebuffer: &framebuffer)
 
         case 0x04:  // close
             let id = try Self.readID(&r, size: idSize)
@@ -81,36 +104,61 @@ struct DynamicChannels {
                 displayControl = nil
                 displayCapsReceived = false
             }
+            if id == graphicsChannel {
+                graphicsChannel = nil
+                graphics = nil
+            }
             fragments[id] = nil
             var w = WireWriter(capacity: 5)
             w.u8(0x40 | UInt8(Self.idSizeCode(id)))
             Self.writeID(&w, id)
-            return [Array(w.data)]
+            return ([Array(w.data)], [])
 
         default:
-            return []
+            return ([], [])
         }
     }
 
-    private mutating func complete(_ id: UInt32) throws -> [[UInt8]] {
-        guard let fragment = fragments[id], fragment.data.count >= fragment.total else { return [] }
+    private mutating func complete(
+        _ id: UInt32,
+        framebuffer: inout Framebuffer?
+    ) throws -> (replies: [[UInt8]], graphicsActions: [GraphicsPipeline.Action]) {
+        guard let fragment = fragments[id], fragment.data.count >= fragment.total else { return ([], []) }
         fragments[id] = nil
-        return try deliver(id, fragment.data.prefix(fragment.total))
+        return try deliver(id, fragment.data.prefix(fragment.total), framebuffer: &framebuffer)
     }
 
-    private mutating func deliver(_ id: UInt32, _ data: Data) throws -> [[UInt8]] {
-        guard id == displayControl else { return [] }
-        var r = WireReader(data)
-        let type = try r.u32le("a display control message")
-        _ = try r.u32le()
-        if type == 0x0000_0005 {
-            let monitors = Int(try r.u32le())
-            let factorA = Int(try r.u32le())
-            let factorB = Int(try r.u32le())
-            maximumArea = max(200 * 200, factorA * factorB * max(1, monitors))
-            displayCapsReceived = true
+    private mutating func deliver(
+        _ id: UInt32,
+        _ data: Data,
+        framebuffer: inout Framebuffer?
+    ) throws -> (replies: [[UInt8]], graphicsActions: [GraphicsPipeline.Action]) {
+        if id == displayControl {
+            var r = WireReader(data)
+            let type = try r.u32le("a display control message")
+            _ = try r.u32le()
+            if type == 0x0000_0005 {
+                let monitors = Int(try r.u32le())
+                let factorA = Int(try r.u32le())
+                let factorB = Int(try r.u32le())
+                maximumArea = max(200 * 200, factorA * factorB * max(1, monitors))
+                displayCapsReceived = true
+            }
+            return ([], [])
         }
-        return []
+        if id == graphicsChannel, var pipeline = graphics {
+            let actions = try pipeline.receive(data, framebuffer: &framebuffer)
+            graphics = pipeline
+            return ([], actions)
+        }
+        return ([], [])
+    }
+
+    func frameAcknowledgeMessage(frameID: UInt32, totalFramesDecoded: UInt32) -> [UInt8]? {
+        guard let id = graphicsChannel else { return nil }
+        return Self.wrapData(
+            channelID: id,
+            GraphicsPipeline.frameAcknowledgePDU(frameID: frameID, totalFramesDecoded: totalFramesDecoded))
     }
 
     // MARK: Display layout
@@ -157,14 +205,18 @@ struct DynamicChannels {
         layout.u32le(UInt32(wanted.scale))
         layout.u32le(UInt32(wanted.deviceScale))
 
-        var w = WireWriter(capacity: 64)
-        w.u8(0x30 | UInt8(Self.idSizeCode(displayControl)))
-        Self.writeID(&w, displayControl)
-        w.bytes(layout.data)
-        return [Array(w.data)]
+        return [Self.wrapData(channelID: displayControl, Array(layout.data))]
     }
 
     // MARK: Channel ids
+
+    private static func wrapData(channelID: UInt32, _ payload: [UInt8]) -> [UInt8] {
+        var w = WireWriter(capacity: 5 + payload.count)
+        w.u8(0x30 | UInt8(idSizeCode(channelID)))
+        writeID(&w, channelID)
+        w.bytes(payload)
+        return Array(w.data)
+    }
 
     private static func readID(_ r: inout WireReader, size: Int) throws -> UInt32 {
         switch size {

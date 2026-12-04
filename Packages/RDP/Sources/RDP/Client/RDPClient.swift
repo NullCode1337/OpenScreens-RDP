@@ -48,6 +48,7 @@ public actor RDPClient {
     private var fastPath = Update.FastPathReader()
     private var pointerCache: [Int: RDPPointer] = [:]
     private var framesToAcknowledge: [UInt32] = []
+    private var gfxFramesToAcknowledge: [(frameID: UInt32, totalFramesDecoded: UInt32)] = []
     private var pictureAnnounced = false
     /// Whether the server marks where its frames begin and end. Without
     /// marks, a picture is whole when the server has sent all it had.
@@ -460,7 +461,10 @@ public actor RDPClient {
     }
 
     private func announcePicture() {
-        guard !pictureAnnounced, framebuffer?.hasDamage == true || !framesToAcknowledge.isEmpty else { return }
+        guard !pictureAnnounced,
+              framebuffer?.hasDamage == true || !framesToAcknowledge.isEmpty || !gfxFramesToAcknowledge.isEmpty else {
+            return
+        }
         pictureAnnounced = true
         continuation.yield(.picture)
     }
@@ -478,6 +482,16 @@ public actor RDPClient {
             framesToAcknowledge.removeAll()
             if server.supportsFrameAcknowledge, state == .active, let last = frames.last {
                 try? await sendIO(SharePDU.frameAcknowledge(shareID: shareID, source: userChannel, frame: last))
+            }
+        }
+        if !gfxFramesToAcknowledge.isEmpty {
+            let frames = gfxFramesToAcknowledge
+            gfxFramesToAcknowledge.removeAll()
+            if let channel = dynamicChannels?.channel,
+               let last = frames.last,
+               let ack = dynamicChannels?.frameAcknowledgeMessage(
+                   frameID: last.frameID, totalFramesDecoded: last.totalFramesDecoded) {
+                try? await sendChannel(channel, ack, showProtocol: false)
             }
         }
         return updates
@@ -507,9 +521,28 @@ public actor RDPClient {
             for reply in replies { try await sendChannel(channel, reply, showProtocol: true) }
             if let text { continuation.yield(.clipboardText(text)) }
         } else if channel == dynamicChannels?.channel, var dynamic = dynamicChannels {
-            let replies = try dynamic.receive(message)
+            var fb = framebuffer
+            let (replies, actions) = try dynamic.receive(message, framebuffer: &fb)
+            framebuffer = fb
             dynamicChannels = dynamic
             for reply in replies { try await sendChannel(channel, reply, showProtocol: false) }
+            for action in actions {
+                switch action {
+                case .resize(let width, let height):
+                    if state == .active {
+                        continuation.yield(.desktop(width: width, height: height))
+                    }
+                case .endFrame(let frameID, let totalFramesDecoded, let hadDamage):
+                    statistics.frameMarkers += 1
+                    if hadDamage || framebuffer?.hasDamage == true {
+                        gfxFramesToAcknowledge.append((frameID, totalFramesDecoded))
+                        announcePicture()
+                    } else if let ack = dynamic.frameAcknowledgeMessage(
+                        frameID: frameID, totalFramesDecoded: totalFramesDecoded) {
+                        try await sendChannel(channel, ack, showProtocol: false)
+                    }
+                }
+            }
             try await flushDisplayLayout()
         }
     }
