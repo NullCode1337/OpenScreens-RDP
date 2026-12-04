@@ -306,6 +306,26 @@ struct GraphicsPipelineTests {
         #expect(decoded == [0, 1, 0, 0])
     }
 
+    @Test func remoteFXRLGRGRModeAdaptsKpForFreeRDP() {
+        // RLGR1: +1 drops to GR (kp=2), +1 raises kp->5, 0 lowers kp->2,
+        // -1 raises kp->5, +1 returns to RL (kp=8, k=1), 0 run emits [0, 0], then +1.
+        let rlgr1 = RemoteFX.decodeRLGR(
+            mode: .rlgr1,
+            data: Data([0x84, 0xD2, 0x00]),
+            count: 8
+        )
+        #expect(rlgr1 == [1, 1, 0, -1, 1, 0, 0, 1])
+
+        // RLGR3: +1 drops to GR (kp=2), (0,0) lowers kp->0, (+1,-1) raises kp->6,
+        // (+1,-1) returns to RL (kp=12, k=1), 0 run emits [0, 0] (k->2), then +1.
+        let rlgr3 = RemoteFX.decodeRLGR(
+            mode: .rlgr3,
+            data: Data([0x83, 0x9E, 0x50, 0x00]),
+            count: 10
+        )
+        #expect(rlgr3 == [1, 0, 0, 1, -1, 1, -1, 0, 0, 1])
+    }
+
     @Test func remoteFXUpgradeReadsLL3RawFirstAndDiffPreservesScale() throws {
         func buildFirst(tileFlags: UInt8) -> Data {
             var tile = WireWriter()

@@ -784,20 +784,20 @@ enum RemoteFX {
                     if mag == 0 {
                         out[index] = 0
                         index += 1
-                        k = updateParam(&kp, 3)
+                        k = updateParam(&kp, -3)
                     } else {
                         out[index] = from2MagSign(mag)
                         index += 1
-                        k = updateParam(&kp, -3)
+                        k = updateParam(&kp, 3)
                     }
                 } else {
                     let minBits = mag > 0 ? (Int.bitWidth - mag.leadingZeroBitCount) : 0
                     let val1 = minBits > 0 ? bits.readBits(minBits) : 0
                     let val2 = max(0, mag - val1)
                     if val1 != 0 && val2 != 0 {
-                        k = updateParam(&kp, -6)
-                    } else if val1 == 0 && val2 == 0 {
                         k = updateParam(&kp, 6)
+                    } else if val1 == 0 && val2 == 0 {
+                        k = updateParam(&kp, -6)
                     }
                     out[index] = from2MagSign(val1)
                     index += 1
