@@ -1,0 +1,47 @@
+name: Build unsigned IPA
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+
+jobs:
+  ipa:
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Select newest Xcode 27
+        run: |
+          X=$(ls -d /Applications/Xcode_27*.app | sort -V | tail -1)
+          sudo xcode-select -s "$X"
+          xcodebuild -version
+
+      - name: Signing config
+        run: |
+          cp Config/Signing.example.xcconfig Config/Signing.xcconfig
+          cat Config/Signing.xcconfig
+
+      - name: Build
+        run: |
+          xcodebuild build \
+            -project OpenScreens.xcodeproj \
+            -scheme "OpenScreens iOS" \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            -skipPackagePluginValidation -skipMacroValidation \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=""
+
+      - name: Package IPA
+        run: |
+          mkdir -p Payload
+          cp -R build/Build/Products/Release-iphoneos/OpenScreens.app Payload/
+          zip -qry OpenScreens-unsigned.ipa Payload
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: OpenScreens-unsigned-ipa
+          path: OpenScreens-unsigned.ipa
