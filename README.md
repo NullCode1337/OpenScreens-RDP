@@ -4,26 +4,14 @@
 
 # OpenScreens
 
-**Remote desktop for Mac, iPhone and iPad. Free and open source.**
+**Remote desktop for iPhone and iPad, connecting to non-windows RDP platforms**
 
-Control a Mac the way Apple's own Screen Sharing does, High Performance and sound included.<br>
-From an iPhone, an iPad or another Mac. Windows too, over Remote Desktop, and Linux over VNC.<br>
-No account, no subscription, and nothing of this project's between you and your computer.
+Added RDPGFX and the necessary RemoteFX bridges required to connect to gnome-remote-desktop
 
-[![CI](https://github.com/burakgon/OpenScreens/actions/workflows/ci.yml/badge.svg)](https://github.com/burakgon/OpenScreens/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/burakgon/OpenScreens?label=download)](https://github.com/burakgon/OpenScreens/releases/latest)
-[![Stars](https://img.shields.io/github/stars/burakgon/OpenScreens?style=flat&label=stars&color=dfb317)](https://github.com/burakgon/OpenScreens/stargazers)
-![Runs on](https://img.shields.io/badge/runs%20on-macOS%2026%20%C2%B7%20iOS%2026%20%C2%B7%20iPadOS%2026-black)
-![Controls](https://img.shields.io/badge/controls-Mac%20%C2%B7%20Windows%20%C2%B7%20Linux%20%C2%B7%20Raspberry%20Pi-2ea043)
-![Languages](https://img.shields.io/badge/in-English%20%C2%B7%20%E7%AE%80%E4%BD%93%E4%B8%AD%E6%96%87-8250df)
-![Swift](https://img.shields.io/badge/Swift-6-orange)
-[![License](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
-**[Download](#install)** · **[What it does](#what-it-does)** ·
-**[Getting started](#getting-started)** · **[How fast it is](#how-fast-it-is)** ·
-**[Build it](#building-from-source)** · **[Questions](#questions-people-ask)**
 
-<img src="docs/images/hero.png" alt="A Mac's desktop in an OpenScreens window on another Mac, and a second Mac's desktop on an iPhone" width="900">
+## Upstream README
 
 </div>
 
