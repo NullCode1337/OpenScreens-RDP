@@ -8,8 +8,12 @@
 
 Added RDPGFX and the necessary RemoteFX bridges required to connect to gnome-remote-desktop
 
+Tested on ArchLinux with GNOME 1:51.2-1
+
 [![Release](https://img.shields.io/github/v/release/burakgon/OpenScreens?label=download)](https://github.com/burakgon/OpenScreens/releases/latest)
 
+<img width="300" height="600" alt="IMG_8848" src="https://github.com/user-attachments/assets/15ec70ac-5872-4cc8-a3e5-aa6eaca554c5" />
+<img width="300" height="600" alt="IMG_8845" src="https://github.com/user-attachments/assets/eefcab9a-4dc0-4f97-9a07-930c833ac837" />
 
 ## Upstream README
 
