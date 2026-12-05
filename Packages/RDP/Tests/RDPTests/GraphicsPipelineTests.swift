@@ -306,24 +306,34 @@ struct GraphicsPipelineTests {
         #expect(decoded == [0, 1, 0, 0])
     }
 
-    @Test func remoteFXRLGRGRModeAdaptsKpForFreeRDP() {
-        // RLGR1: +1 drops to GR (kp=2), +1 raises kp->5, 0 lowers kp->2,
-        // -1 raises kp->5, +1 returns to RL (kp=8, k=1), 0 run emits [0, 0], then +1.
+    @Test func remoteFXRLGRDecodesGRModeAndLargeUnaryCodes() {
+        // RLGR1 GR mode: +1 drops to GR (kp=2), -1 lowers kp->0, zeroes raise kp->3->6->9 (RL k=1),
+        // then 0 run emits [0, 0] and +1.
         let rlgr1 = RemoteFX.decodeRLGR(
             mode: .rlgr1,
-            data: Data([0x84, 0xD2, 0x00]),
+            data: Data([0x84, 0x10]),
             count: 8
         )
-        #expect(rlgr1 == [1, 1, 0, -1, 1, 0, 0, 1])
+        #expect(rlgr1 == [1, -1, 0, 0, 0, 0, 0, 1])
 
-        // RLGR3: +1 drops to GR (kp=2), (0,0) lowers kp->0, (+1,-1) raises kp->6,
-        // (+1,-1) returns to RL (kp=12, k=1), 0 run emits [0, 0] (k->2), then +1.
+        // RLGR3 GR mode: +1 drops to GR (kp=2), (+1,-1) lowers kp->0, two (0,0) pairs raise kp->6->12 (RL k=1),
+        // then 0 run emits [0, 0] and +1.
         let rlgr3 = RemoteFX.decodeRLGR(
             mode: .rlgr3,
-            data: Data([0x83, 0x9E, 0x50, 0x00]),
+            data: Data([0x87, 0x41, 0x00]),
             count: 10
         )
-        #expect(rlgr3 == [1, 0, 0, 1, -1, 1, -1, 0, 0, 1])
+        #expect(rlgr3 == [1, 1, -1, 0, 0, 0, 0, 0, 0, 1])
+
+        // Regression test for unary quotient >= 32 (e.g. LL3[0] = -66 when kr = 0 -> vk = 65).
+        let large = RemoteFX.decodeRLGR(
+            mode: .rlgr1,
+            data: Data([0x80, 0x00, 0x00, 0x3D, 0x87, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFE]),
+            count: 4096
+        )
+        #expect(large[0] == 1)
+        #expect(large[4015] == -66)
+        #expect(large[4016] == 0)
     }
 
     @Test func remoteFXUpgradeReadsLL3RawFirstAndDiffPreservesScale() throws {
