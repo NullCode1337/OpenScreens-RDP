@@ -22,12 +22,29 @@ struct TouchState {
     var lastTapViewPoint = CGPoint.zero
     var lastTapRemotePoint = CGPoint.zero
 
+    struct PendingTap {
+        var viewPoint: CGPoint
+        var remotePoint: CGPoint
+        var time: TimeInterval
+    }
+
+    enum DragSource {
+        case none, hold, pan
+    }
+
     /// A tap UIKit has asked about and not delivered yet.
     var awaitedTap: Tap?
     /// The last tap made without waiting for UIKit to deliver it.
     var undeliveredTap: Tap?
+    /// A single tap held briefly to see if a tap-and-a-half drag follows.
+    var pendingTap: PendingTap?
+    /// A pending tap whose second touch is now down and may drag or double-click.
+    var armedTapDrag: PendingTap?
+    var tapDragStartViewPoint: CGPoint?
+    var pendingTapTask: Task<Void, Never>?
 
-    var isDragging = false
+    var dragSource = DragSource.none
+    var isDragging: Bool { dragSource != .none }
     var dragButton: PointerButtons = .left
 
     var twoFingerMode = TwoFingerMode.undecided
@@ -87,12 +104,6 @@ extension RemoteCanvasView: UIGestureRecognizerDelegate {
         let hold = add(UILongPressGestureRecognizer(target: self, action: #selector(handleHoldDrag(_:))))
         hold.minimumPressDuration = 0.32
         hold.allowableMovement = 12
-
-        // Tap, then press again and move: the trackpad "tap and a half" drag.
-        let tapThenHold = add(UILongPressGestureRecognizer(target: self, action: #selector(handleHoldDrag(_:))))
-        tapThenHold.numberOfTapsRequired = 1
-        tapThenHold.minimumPressDuration = 0.06
-        tapThenHold.allowableMovement = 12
 
         // Two fingers held, then moved: a drag with the right button.
         let twoFingerHold = add(UILongPressGestureRecognizer(target: self, action: #selector(handleTwoFingerHoldDrag(_:))))
@@ -270,15 +281,44 @@ extension RemoteCanvasView: UIGestureRecognizerDelegate {
         tap(fingers: 3, at: recognizer.location(in: self))
     }
 
+    private static let tapAndAHalfWindow: TimeInterval = 0.24
+
     private func click(at viewPoint: CGPoint) {
         guard session.canSendInput else { return }
         claimFocus()
         stopMomentum()
-        if isTrackpadMode {
-            session.click(.left, at: pointerLocation)
+        if let armed = takeArmedTapDrag() {
+            sendClick(at: armed.viewPoint, remote: armed.remotePoint)
+            sendImmediateSecondClick(at: viewPoint)
             return
         }
-        guard var remote = remotePoint(at: viewPoint) else { return }
+        if let pending = takePendingTap() {
+            sendClick(at: pending.viewPoint, remote: pending.remotePoint)
+            sendImmediateSecondClick(at: viewPoint)
+            return
+        }
+        guard let remote = resolvedClickRemotePoint(for: viewPoint) else { return }
+        let now = CACurrentMediaTime()
+        if now - touchState.lastTapTime < 0.45,
+           hypot(viewPoint.x - touchState.lastTapViewPoint.x, viewPoint.y - touchState.lastTapViewPoint.y) < 28 {
+            sendClick(at: viewPoint, remote: remote)
+            return
+        }
+        let tap = TouchState.PendingTap(viewPoint: viewPoint, remotePoint: remote, time: now)
+        touchState.pendingTap = tap
+        schedulePendingTapFlush(after: Self.tapAndAHalfWindow, matchingTime: now)
+    }
+
+    private func sendImmediateSecondClick(at viewPoint: CGPoint) {
+        guard let remote = resolvedClickRemotePoint(for: viewPoint) else { return }
+        sendClick(at: viewPoint, remote: remote)
+    }
+
+    private func resolvedClickRemotePoint(for viewPoint: CGPoint) -> CGPoint? {
+        if isTrackpadMode {
+            return pointerLocation
+        }
+        guard var remote = remotePoint(at: viewPoint) else { return nil }
         // A second tap that lands close to the first is a double-click; send
         // it at exactly the same pixel so the remote computer agrees.
         let now = CACurrentMediaTime()
@@ -286,15 +326,67 @@ extension RemoteCanvasView: UIGestureRecognizerDelegate {
            hypot(viewPoint.x - touchState.lastTapViewPoint.x, viewPoint.y - touchState.lastTapViewPoint.y) < 28 {
             remote = touchState.lastTapRemotePoint
         }
+        return remote
+    }
+
+    private func sendClick(at viewPoint: CGPoint, remote: CGPoint) {
+        let now = CACurrentMediaTime()
         touchState.lastTapTime = now
         touchState.lastTapViewPoint = viewPoint
         touchState.lastTapRemotePoint = remote
-        setPointer(remote, send: false)
-        session.click(.left, at: remote)
+        if !isTrackpadMode {
+            setPointer(remote, send: false)
+        }
+        session.click(.left, at: isTrackpadMode ? pointerLocation : remote)
+    }
+
+    private func schedulePendingTapFlush(after delay: TimeInterval, matchingTime time: TimeInterval) {
+        touchState.pendingTapTask?.cancel()
+        touchState.pendingTapTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(delay))
+            guard let self else { return }
+            if let pending = self.touchState.pendingTap, pending.time == time {
+                self.touchState.pendingTap = nil
+                self.touchState.pendingTapTask = nil
+                self.sendClick(at: pending.viewPoint, remote: pending.remotePoint)
+            } else if let armed = self.touchState.armedTapDrag, armed.time == time {
+                self.touchState.armedTapDrag = nil
+                self.touchState.tapDragStartViewPoint = nil
+                self.touchState.pendingTapTask = nil
+                self.sendClick(at: armed.viewPoint, remote: armed.remotePoint)
+            }
+        }
+    }
+
+    private func takePendingTap() -> TouchState.PendingTap? {
+        touchState.pendingTapTask?.cancel()
+        touchState.pendingTapTask = nil
+        let tap = touchState.pendingTap
+        touchState.pendingTap = nil
+        return tap
+    }
+
+    private func takeArmedTapDrag() -> TouchState.PendingTap? {
+        touchState.pendingTapTask?.cancel()
+        touchState.pendingTapTask = nil
+        touchState.tapDragStartViewPoint = nil
+        let armed = touchState.armedTapDrag
+        touchState.armedTapDrag = nil
+        return armed
+    }
+
+    private func flushPendingTaps() {
+        if let pending = takePendingTap() {
+            sendClick(at: pending.viewPoint, remote: pending.remotePoint)
+        }
+        if let armed = takeArmedTapDrag() {
+            sendClick(at: armed.viewPoint, remote: armed.remotePoint)
+        }
     }
 
     private func secondaryClick(at viewPoint: CGPoint) {
         guard session.canSendInput else { return }
+        flushPendingTaps()
         claimFocus()
         if !isTrackpadMode, let remote = remotePoint(at: viewPoint) {
             setPointer(remote, send: false)
@@ -305,6 +397,7 @@ extension RemoteCanvasView: UIGestureRecognizerDelegate {
 
     private func middleClick(at viewPoint: CGPoint) {
         guard session.canSendInput else { return }
+        flushPendingTaps()
         if !isTrackpadMode, let remote = remotePoint(at: viewPoint) {
             setPointer(remote, send: false)
         }
@@ -326,12 +419,21 @@ extension RemoteCanvasView: UIGestureRecognizerDelegate {
         let viewPoint = recognizer.location(in: self)
         switch recognizer.state {
         case .began:
+            guard touchState.dragSource == .none else { return }
             claimFocus()
             stopMomentum()
-            if !isTrackpadMode, let remote = remotePoint(at: viewPoint) {
+            let armed = button == .left ? takeArmedTapDrag() ?? takePendingTap() : nil
+            if button != .left {
+                flushPendingTaps()
+            }
+            if let armed {
+                if !isTrackpadMode {
+                    setPointer(armed.remotePoint, send: false)
+                }
+            } else if !isTrackpadMode, let remote = remotePoint(at: viewPoint) {
                 setPointer(remote)
             }
-            touchState.isDragging = true
+            touchState.dragSource = .hold
             touchState.dragButton = button
             lastDragViewPoint = viewPoint
             touchState.lastPanTime = CACurrentMediaTime()
@@ -339,11 +441,12 @@ extension RemoteCanvasView: UIGestureRecognizerDelegate {
             session.pointer(buttons: buttons, at: pointerLocation)
             haptic(.medium)
         case .changed:
+            guard touchState.dragSource == .hold else { return }
             movePointer(to: viewPoint)
             updateEdgePan(for: viewPoint)
         case .ended, .cancelled, .failed:
-            guard touchState.isDragging else { return }
-            touchState.isDragging = false
+            guard touchState.dragSource == .hold else { return }
+            touchState.dragSource = .none
             lastDragViewPoint = nil
             stopEdgePan()
             buttons.remove(touchState.dragButton)
@@ -375,7 +478,7 @@ extension RemoteCanvasView: UIGestureRecognizerDelegate {
     private static let stragglerAllowance: TimeInterval = 0.3
 
     @objc private func handlePan(_ recognizer: UIPanGestureRecognizer) {
-        guard session.canSendInput, !touchState.isDragging else { return }
+        guard session.canSendInput, touchState.dragSource != .hold else { return }
         if recognizer.state == .began,
            CACurrentMediaTime() - touchState.multiFingerEnded < Self.stragglerAllowance {
             // The last finger of a scroll sliding off: it neither moves the
@@ -393,6 +496,40 @@ extension RemoteCanvasView: UIGestureRecognizerDelegate {
         case .began:
             claimFocus()
             stopMomentum()
+            let startPoint = touchState.tapDragStartViewPoint ?? {
+                let t = recognizer.translation(in: self)
+                return CGPoint(x: viewPoint.x - t.x, y: viewPoint.y - t.y)
+            }()
+            let armedTap: TouchState.PendingTap? = if let armed = takeArmedTapDrag() {
+                armed
+            } else if let pending = touchState.pendingTap,
+                      CACurrentMediaTime() - pending.time <= Self.tapAndAHalfWindow {
+                takePendingTap()
+            } else {
+                nil
+            }
+            if let armedTap {
+                if hypot(startPoint.x - armedTap.viewPoint.x, startPoint.y - armedTap.viewPoint.y) < 40 {
+                    // Tap-and-a-half drag: cancel the pending click so only one
+                    // button press goes out (preventing double-click activation on
+                    // Windows/Linux) and start dragging straight away.
+                    touchState.dragSource = .pan
+                    touchState.dragButton = .left
+                    if !isTrackpadMode {
+                        setPointer(armedTap.remotePoint, send: false)
+                    }
+                    lastDragViewPoint = startPoint
+                    touchState.lastPanTime = CACurrentMediaTime()
+                    buttons.insert(.left)
+                    session.pointer(buttons: buttons, at: pointerLocation)
+                    haptic(.medium)
+                    movePointer(to: viewPoint)
+                    updateEdgePan(for: viewPoint)
+                    return
+                }
+                sendClick(at: armedTap.viewPoint, remote: armedTap.remotePoint)
+            }
+            flushPendingTaps()
             lastDragViewPoint = viewPoint
             touchState.lastPanTime = CACurrentMediaTime()
             if !isTrackpadMode, let remote = remotePoint(at: viewPoint) {
@@ -400,10 +537,15 @@ extension RemoteCanvasView: UIGestureRecognizerDelegate {
             }
         case .changed:
             movePointer(to: viewPoint)
-            if !isTrackpadMode {
+            if !isTrackpadMode || touchState.dragSource == .pan {
                 updateEdgePan(for: viewPoint)
             }
         default:
+            if touchState.dragSource == .pan {
+                touchState.dragSource = .none
+                buttons.remove(touchState.dragButton)
+                session.pointer(buttons: buttons, at: pointerLocation)
+            }
             lastDragViewPoint = nil
             stopEdgePan()
         }
@@ -871,6 +1013,25 @@ extension RemoteCanvasView: UIGestureRecognizerDelegate {
         // Whatever the touch turns out to be, it is on the remote screen.
         session.canvasBridge.canvasTouches &+= 1
         guard session.canSendInput, let touch = precisionTouch(in: touches) else {
+            if session.canSendInput,
+               let direct = touches.first(where: { $0.type == .direct }) {
+                let activeDirect = (event?.allTouches ?? touches).filter {
+                    $0.type == .direct && $0.phase != .ended && $0.phase != .cancelled
+                }.count
+                let point = direct.location(in: self)
+                if activeDirect == 1,
+                   let pending = touchState.pendingTap,
+                   CACurrentMediaTime() - pending.time <= Self.tapAndAHalfWindow,
+                   hypot(point.x - pending.viewPoint.x, point.y - pending.viewPoint.y) < 40 {
+                    touchState.pendingTapTask?.cancel()
+                    touchState.pendingTapTask = nil
+                    touchState.pendingTap = nil
+                    touchState.armedTapDrag = pending
+                    touchState.tapDragStartViewPoint = point
+                } else {
+                    flushPendingTaps()
+                }
+            }
             super.touchesBegan(touches, with: event)
             return
         }
@@ -899,6 +1060,9 @@ extension RemoteCanvasView: UIGestureRecognizerDelegate {
 
     public override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
         guard let touch = precisionTouch(in: touches) else {
+            if let armed = touchState.armedTapDrag {
+                schedulePendingTapFlush(after: 0.05, matchingTime: armed.time)
+            }
             super.touchesEnded(touches, with: event)
             return
         }
@@ -907,6 +1071,9 @@ extension RemoteCanvasView: UIGestureRecognizerDelegate {
 
     public override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
         guard let touch = precisionTouch(in: touches) else {
+            if let armed = touchState.armedTapDrag {
+                schedulePendingTapFlush(after: 0.05, matchingTime: armed.time)
+            }
             super.touchesCancelled(touches, with: event)
             return
         }
@@ -988,6 +1155,7 @@ extension RemoteCanvasView: UIGestureRecognizerDelegate {
     /// Releases anything held down, so nothing stays stuck when the view
     /// stops receiving events.
     func releaseAllInput() {
+        flushPendingTaps()
         if !buttons.isEmpty {
             buttons = []
             session.pointer(buttons: [], at: pointerLocation)
@@ -995,7 +1163,7 @@ extension RemoteCanvasView: UIGestureRecognizerDelegate {
         if touchState.scrollIsActive {
             endScroll(cancelled: true)
         }
-        touchState.isDragging = false
+        touchState.dragSource = .none
         releaseAllKeys()
     }
 }
