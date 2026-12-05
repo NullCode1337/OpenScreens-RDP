@@ -121,6 +121,7 @@ struct GraphicsPipelineTests {
 
         let (_, actions) = try channels.receive(dyn.data, framebuffer: &fb)
         #expect(actions == [.endFrame(frameID: 1, totalFramesDecoded: 1, hadDamage: true)])
+        #expect(!channels.isInsideGraphicsFrame)
         #expect(Array(fb!.pixels[0..<4]) == [10, 20, 30, 0xFF])
         #expect(Array(fb!.pixels[8..<12]) == [40, 50, 60, 0xFF])
 
@@ -133,6 +134,38 @@ struct GraphicsPipelineTests {
         #expect(try r.u32le() == 0)
         #expect(try r.u32le() == 1)
         #expect(try r.u32le() == 1)
+    }
+
+    @Test func graphicsPipelineTracksSplitStartAndEndFrame() throws {
+        var channels = DynamicChannels(channel: 1004)
+        var fb: Framebuffer? = Framebuffer(width: 4, height: 4)
+        let create = Data([0x10, 0x02] + Array(GraphicsPipeline.channelName.utf8) + [0])
+        _ = try channels.receive(create, framebuffer: &fb)
+
+        func wrapPDU(_ cmdID: UInt16, _ body: (inout WireWriter) -> Void) -> Data {
+            var b = WireWriter()
+            body(&b)
+            var pdu = WireWriter()
+            pdu.u16le(cmdID)
+            pdu.u16le(0)
+            pdu.u32le(UInt32(8 + b.count))
+            pdu.bytes(b.data)
+            var dyn = WireWriter()
+            dyn.u8(0x30)
+            dyn.u8(0x02)
+            dyn.u8(0xE0)
+            dyn.u8(0x04)
+            dyn.bytes(pdu.data)
+            return dyn.data
+        }
+
+        let (_, startActions) = try channels.receive(wrapPDU(0x000B) { w in w.u32le(0); w.u32le(7) }, framebuffer: &fb)
+        #expect(startActions.isEmpty)
+        #expect(channels.isInsideGraphicsFrame)
+
+        let (_, endActions) = try channels.receive(wrapPDU(0x000C) { w in w.u32le(7) }, framebuffer: &fb)
+        #expect(endActions == [.endFrame(frameID: 7, totalFramesDecoded: 1, hadDamage: false)])
+        #expect(!channels.isInsideGraphicsFrame)
     }
 
     @Test func h264HelpersSplitNALUsAndParseStreams() throws {

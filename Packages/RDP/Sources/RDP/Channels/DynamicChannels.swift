@@ -28,6 +28,7 @@ struct DynamicChannels {
     init(channel: UInt16) { self.channel = channel }
 
     var displayControlIsOpen: Bool { displayControl != nil && displayCapsReceived }
+    var isInsideGraphicsFrame: Bool { graphics?.isInsideFrame == true }
 
     /// A message from the server, and the replies to it.
     mutating func receive(_ message: Data) throws -> [[UInt8]] {

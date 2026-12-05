@@ -49,6 +49,7 @@ public actor RDPClient {
     private var pointerCache: [Int: RDPPointer] = [:]
     private var framesToAcknowledge: [UInt32] = []
     private var gfxFramesToAcknowledge: [(frameID: UInt32, totalFramesDecoded: UInt32)] = []
+    private var flushingGfxAcks = false
     private var pictureAnnounced = false
     /// Whether the server marks where its frames begin and end. Without
     /// marks, a picture is whole when the server has sent all it had.
@@ -485,14 +486,18 @@ public actor RDPClient {
                 try? await sendIO(SharePDU.frameAcknowledge(shareID: shareID, source: userChannel, frame: last))
             }
         }
-        if !gfxFramesToAcknowledge.isEmpty {
+        if !gfxFramesToAcknowledge.isEmpty, !flushingGfxAcks {
+            flushingGfxAcks = true
+            defer { flushingGfxAcks = false }
             let frames = gfxFramesToAcknowledge
             gfxFramesToAcknowledge.removeAll()
-            if let channel = dynamicChannels?.channel,
-               let last = frames.last,
-               let ack = dynamicChannels?.frameAcknowledgeMessage(
-                   frameID: last.frameID, totalFramesDecoded: last.totalFramesDecoded) {
-                try? await sendChannel(channel, ack, showProtocol: false)
+            if let channel = dynamicChannels?.channel, let dynamic = dynamicChannels {
+                for frame in frames {
+                    if let ack = dynamic.frameAcknowledgeMessage(
+                        frameID: frame.frameID, totalFramesDecoded: frame.totalFramesDecoded) {
+                        try? await sendChannel(channel, ack, showProtocol: false)
+                    }
+                }
             }
         }
         return updates
@@ -538,7 +543,7 @@ public actor RDPClient {
                     }
                 case .endFrame(let frameID, let totalFramesDecoded, let hadDamage):
                     statistics.frameMarkers += 1
-                    if hadDamage || framebuffer?.hasDamage == true {
+                    if hadDamage || framebuffer?.hasDamage == true || !gfxFramesToAcknowledge.isEmpty || flushingGfxAcks {
                         gfxFramesToAcknowledge.append((frameID, totalFramesDecoded))
                         announcePicture()
                     } else if let ack = dynamic.frameAcknowledgeMessage(
@@ -760,7 +765,7 @@ public actor RDPClient {
             if let frame = try PDUFramer.nextFrame(in: &inbound) { return frame }
             // Everything that has arrived has been drawn: a server that does
             // not mark frames has finished one for now.
-            if state == .active, !insideFrame { announcePicture() }
+            if state == .active, !insideFrame, dynamicChannels?.isInsideGraphicsFrame != true { announcePicture() }
             let chunk = try await stream.read(upTo: 256 * 1024)
             statistics.bytesReceived += chunk.count
             inbound.append(chunk)

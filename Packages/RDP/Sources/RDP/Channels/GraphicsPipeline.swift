@@ -154,6 +154,7 @@ struct GraphicsPipeline {
     private var progressiveContexts: [ProgressiveContextKey: RemoteFX.ContextState] = [:]
     private var totalFramesDecoded: UInt32 = 0
     private var frameHadDamage = false
+    private(set) var isInsideFrame = false
     private(set) var confirmedVersion: UInt32?
 
     // MARK: Outgoing PDUs
@@ -308,6 +309,7 @@ struct GraphicsPipeline {
         case CommandID.startFrame:
             _ = try body.u32le("the frame timestamp")
             _ = try body.u32le("the frame id")
+            isInsideFrame = true
             frameHadDamage = false
             return nil
 
@@ -316,6 +318,7 @@ struct GraphicsPipeline {
             totalFramesDecoded &+= 1
             let hadDamage = frameHadDamage
             frameHadDamage = false
+            isInsideFrame = false
             return .endFrame(frameID: frameID, totalFramesDecoded: totalFramesDecoded, hadDamage: hadDamage)
 
         case CommandID.wireToSurface1:
