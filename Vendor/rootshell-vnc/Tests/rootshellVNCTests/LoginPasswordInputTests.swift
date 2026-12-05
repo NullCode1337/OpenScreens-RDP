@@ -44,6 +44,22 @@ final class LoginPasswordInputTests: XCTestCase {
         ])
     }
 
+    func testThePasswordTypedOnItsOwnEndsWithItsLastKey() {
+        let events = VNCSession.loginPasswordInputEvents(password: "Aé", pressesReturn: false)
+        XCTAssertEqual(Array(events.dropFirst(9)), [
+            .key(downFlag: true, keysym: 0x41),
+            .key(downFlag: false, keysym: 0x41),
+            .pause(nanoseconds: 5_000_000),
+            .key(downFlag: true, keysym: 0xE9),
+            .key(downFlag: false, keysym: 0xE9),
+            .pause(nanoseconds: 5_000_000),
+        ])
+        XCTAssertFalse(events.contains { event in
+            if case .pointer = event { return true }
+            return false
+        })
+    }
+
     func testKeysTypedInOneGoArePausedLongerNextToCharactersOutsideASCII() {
         XCTAssertEqual(VNCSession.typedKeyPause(after: 0x61, before: 0x62), 15_000_000)
         XCTAssertEqual(VNCSession.typedKeyPause(after: 0x61, before: 0xFF0D), 15_000_000)

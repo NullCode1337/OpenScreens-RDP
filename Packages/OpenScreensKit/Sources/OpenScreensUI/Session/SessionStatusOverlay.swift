@@ -35,6 +35,14 @@ struct SessionStatusOverlay: View {
                 } onCancel: {
                     onClose()
                 }
+            case .awaitingSessionChoice(let prompt):
+                SessionChoiceCard(computer: session.computer, prompt: prompt) {
+                    session.answerSessionChoice(.ownSession)
+                } onShare: {
+                    session.answerSessionChoice(.console)
+                } onCancel: {
+                    onClose()
+                }
             case .failed(let message):
                 if session.isWaking {
                     ProgressCard(
@@ -45,6 +53,9 @@ struct SessionStatusOverlay: View {
                 } else {
                     FailureCard(
                         computer: session.computer,
+                        title: session.wasEndedRemotely
+                            ? String(localized: "Session Ended")
+                            : String(localized: "Couldn't Connect"),
                         message: message,
                         onWake: session.canWake ? { session.wakeAndRetry() } : nil,
                         onRetry: { session.retry() },
@@ -116,6 +127,7 @@ private struct ProgressCard: View {
 private struct FailureCard: View {
     @Environment(AppModel.self) private var model
     let computer: Computer
+    let title: String
     let message: String
     /// Sends a Wake-on-LAN packet first, for computers with an address saved.
     var onWake: (() -> Void)?
@@ -126,7 +138,7 @@ private struct FailureCard: View {
         VStack(spacing: 18) {
             CardHeader(
                 computer: computer,
-                title: String(localized: "Couldn't Connect"),
+                title: title,
                 symbolName: "exclamationmark.triangle",
                 tint: .orange)
             Text(message)
@@ -169,6 +181,64 @@ private struct FailureCard: View {
         .padding(26)
         .frame(maxWidth: .infinity)
         .glassPanel()
+    }
+}
+
+/// Asks which session to connect to on a Mac someone else is using: theirs,
+/// shared, or a separate one for the user.
+struct SessionChoiceCard: View {
+    let computer: Computer
+    let prompt: RemoteSession.SessionChoicePrompt
+    let onLogIn: () -> Void
+    let onShare: () -> Void
+    let onCancel: () -> Void
+
+    var body: some View {
+        VStack(spacing: 16) {
+            CardHeader(
+                computer: computer,
+                title: String(localized: "Someone Is Using This Mac"),
+                symbolName: "person.2")
+
+            Text(explanation)
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+
+            VStack(spacing: 10) {
+                Button(action: onLogIn) {
+                    Text("Log In as Yourself").frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.glassProminent)
+                .keyboardShortcut(.defaultAction)
+                Button(action: onShare) {
+                    Text(shareTitle).frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.glass)
+                Button("Cancel", role: .cancel, action: onCancel)
+                    .buttonStyle(.glass)
+                    .keyboardShortcut(.cancelAction)
+            }
+            .controlSize(.large)
+        }
+        .padding(26)
+        .frame(maxWidth: .infinity)
+        .glassPanel()
+    }
+
+    private var shareTitle: String {
+        if let name = prompt.consoleUserName {
+            return String(localized: "Share \(name)'s Screen")
+        }
+        return String(localized: "Share Their Screen")
+    }
+
+    private var explanation: String {
+        if let name = prompt.consoleUserName {
+            return String(localized: "\(name) is logged in to \(computer.displayName). You can share their screen, or log in as yourself in a separate session.")
+        }
+        return String(localized: "Someone is logged in to \(computer.displayName). You can share their screen, or log in as yourself in a separate session.")
     }
 }
 

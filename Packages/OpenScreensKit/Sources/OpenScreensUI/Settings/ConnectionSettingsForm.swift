@@ -16,6 +16,9 @@ struct ConnectionSettingsForm: View {
     /// The posture the folding section is editing the settings of.
     @State private var editedPosture: DevicePosture = .folded
     #endif
+    /// Windows' scale is being chosen by the percent rather than from the
+    /// list, which a scale on the list would otherwise be shown as.
+    @State private var choosesOwnWindowsScale = false
 
     private var isHighPerformance: Bool {
         settings.quality == .highPerformance
@@ -23,6 +26,9 @@ struct ConnectionSettingsForm: View {
 
     var body: some View {
         pictureSection
+        if remoteProtocol == .rdp {
+            windowsLookSection
+        }
         #if os(iOS)
         if PictureInPicture.isSupported {
             pictureInPictureSection
@@ -74,10 +80,57 @@ struct ConnectionSettingsForm: View {
                     Text(mode.title).tag(mode)
                 }
             }
+            Picker("Windows Scale", selection: windowsScaleChoice) {
+                ForEach(ConnectionSettings.windowsScales, id: \.self) { percent in
+                    Text(Double(percent) / 100, format: .percent).tag(percent)
+                }
+                Text("Custom").tag(0)
+            }
+            if windowsScaleChoice.wrappedValue == 0 {
+                Stepper(value: $settings.windowsScale, in: ConnectionSettings.windowsScaleRange, step: 5) {
+                    Text(Double(settings.windowsScale) / 100, format: .percent)
+                }
+            }
+            if settings.resolution == .matchWindow {
+                Toggle(isOn: $settings.windowsFullResolution) {
+                    Text("Full Resolution")
+                    Text("Windows gets every pixel of this screen and draws everything larger to match, so text is sharp. It takes more to send.")
+                }
+            }
         } header: {
             Text("Picture")
         } footer: {
-            Text("Remote Desktop sends the picture without losing any of its detail. Fit This Display has Windows make its desktop the size of the window.")
+            Text("Remote Desktop sends the picture without losing any of its detail. Fit This Display has Windows make its desktop the size of the window. Windows Scale is how large Windows draws text and apps, as in its own Display settings.")
+        }
+    }
+
+    /// The scale on the list that Windows is to draw at, or 0 for one of
+    /// the person's own choosing.
+    private var windowsScaleChoice: Binding<Int> {
+        Binding {
+            choosesOwnWindowsScale || !ConnectionSettings.windowsScales.contains(settings.windowsScale)
+                ? 0 : settings.windowsScale
+        } set: { choice in
+            choosesOwnWindowsScale = choice == 0
+            if choice != 0 {
+                settings.windowsScale = choice
+            }
+        }
+    }
+
+    /// What of Windows' look a Remote Desktop session keeps. Microsoft's
+    /// own client calls these its experience settings.
+    private var windowsLookSection: some View {
+        Section {
+            Toggle("Desktop Wallpaper", isOn: $settings.windowsLook.wallpaper)
+            Toggle("Window Contents While Dragging", isOn: $settings.windowsLook.windowContentsWhileDragging)
+            Toggle("Animations", isOn: $settings.windowsLook.animations)
+            Toggle("Visual Styles", isOn: $settings.windowsLook.visualStyles)
+            Toggle("Font Smoothing", isOn: $settings.windowsLook.fontSmoothing)
+        } header: {
+            Text("Windows Look")
+        } footer: {
+            Text("Each one turned off is less for Windows to draw and send, which helps on a slow connection. A change reconnects the session.")
         }
     }
 
@@ -205,7 +258,7 @@ struct ConnectionSettingsForm: View {
         } header: {
             Text("Sound")
         } footer: {
-            Text("Sound needs High Performance mode with the desktop sized to fit. Syncing adds a little delay and is best for watching video.")
+            Text("Sound needs High Performance mode with the desktop sized to fit. The Mac's own speakers are then silent until the session ends, even with its sound off here: to keep the sound on the Mac, choose Remote Display. Syncing adds a little delay and is best for watching video.")
         }
         .disabled(!isHighPerformance || settings.resolution != .matchWindow)
     }

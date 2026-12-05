@@ -3,6 +3,94 @@
 Notable changes to OpenScreens. Versions follow
 [Semantic Versioning](https://semver.org).
 
+## 1.6.3
+
+- **Type Password types the password, and only that.** It used to click
+  the middle of the remote screen, select what the field there held and
+  delete it, type the password and press Return: the way into a Mac's login
+  window, whose password field is there. Anywhere else the click could land
+  on another field or behind a dialog, so the password went somewhere else
+  or nowhere, and in a document Select All and Delete took the text with
+  them. In High Performance with the desktop sized to fit, it also waited
+  for a login window, and outside one never typed at all. Now it types the
+  password's keys where the cursor is, straight away, and leaves Return to
+  you. Tried against every server in the lab that has a password, typing
+  into a terminal that takes every key as it comes: the password arrived,
+  and nothing else. Reported by djholt in #24.
+- **A Mac someone else is using.** From zlangbert, who reported it in #25
+  and fixed it in #26: signing in with your own account to a Mac where
+  another account is logged in failed in High Performance every time, with
+  a protocol error. Such a Mac asks the
+  viewer which session it wants, and OpenScreens now answers, putting the
+  question to you as Apple's Screen Sharing does: share their screen, or
+  log in as yourself in a session of your own beside theirs, which goes on
+  undisturbed. The answer holds for the connection's own reconnects. Logging
+  out of a session of your own ends the connection as Session Ended instead
+  of logging you straight back in. Its author tried it from an iPad against
+  a Mac Studio with another account at the console.
+- **Screen previews stay inside their cards.** From josepilar's #23: a
+  saved screen preview of a different shape from its card, an ultrawide
+  display's or one held upright, made the card wider or taller than its
+  column and pushed it over its neighbours. The preview is now cropped to
+  the card, which keeps its size.
+- **Night Shift after a High Performance session sized to fit.** For that
+  session macOS takes the Mac's own display offline, and when it comes back
+  Night Shift is not applied to it again: seen in the logs of the test Mac,
+  and reported as a lost tint by FLX-MH in #9. The read-me's known limits
+  say so, with the way round it: Remote Display keeps the Mac's display, and
+  its Night Shift and sound with it.
+
+## 1.6.2
+
+- **Windows as you want it, PC by PC.** A Windows PC's settings have a
+  Windows Look section: Desktop Wallpaper, Window Contents While Dragging,
+  Animations, Visual Styles and Font Smoothing, each on or off on its own
+  and all on to begin with, as before. What is left out is not drawn or
+  sent: in the first 10 seconds of a session to a 1280 × 800 Windows 11
+  desktop, 0.3 MB arrived with all of them off, against 6.7 to 8.2 MB with
+  all of them on. Windows Scale sets how large Windows draws text and apps:
+  100% to 200%, as Windows offers them, or any percent up to 500%, and a new
+  one is taken in the session, without reconnecting. With Fit This Display,
+  Full Resolution gives Windows every pixel of the screen and has it draw
+  that much larger, so text is drawn sharp instead of scaled up: on an
+  iPhone 18 Pro in the Simulator, a 2160 × 4362 desktop at 300%, the same
+  size as before. Tried from the Mac app and the iPhone Simulator against a
+  Windows 11 virtual machine. Asked for by choodique in #22.
+- **An upload outlives a dropped connection.** From anatoly505's #20: a file
+  being copied to a Mac when the connection drops waits for the session to
+  come back and is copied again from the start, where it used to fail with
+  "The connection closed." A file begun before the drop may then be there
+  twice, one of them incomplete, and the transfer says so. Messages on a
+  High Performance session's encrypted channel are now written in the order
+  they were encrypted, one at a time, so a pointer moving while a file is
+  copied cannot put them out of order, and one too long for a record is
+  split instead of refused. Its author tried it on their Macs. Here, a
+  40 MB file copied to the test Mac in High Performance arrived whole; a
+  connection dropped in the middle of a copy was tried only by the tests.
+- **A download makes only the links it brought with it.** From the same
+  pull request: a symbolic link in a downloaded folder is made only if it
+  points inside what was downloaded. One to an absolute path, or one that
+  climbs out, through another link or not, is left out.
+- **⌘V pastes what you just copied.** From anatoly505's #21, on the Mac:
+  ⌘V sends this Mac's clipboard ahead of the key, so a copy made a moment
+  before, or before the session connected, is the one pasted. ⌘C, ⌘V, ⌘X,
+  ⌘A and ⌘Z go to the remote screen even with the pointer outside it or
+  system shortcuts not captured, read by the letter the keyboard layout
+  types, as the Mac's menus read them, so ⌘K on Dvorak is not taken for
+  ⌘V. A copy made on the remote computer and pasted there is not replaced
+  by this Mac's older clipboard on the way.
+- **A link asks before it connects.** An `openscreens://` link, or any
+  other way in from outside the app, names the computer it wants and says
+  whether it is in the library, whose saved settings and password are then
+  used, before anything is connected to. A link opened while the app is
+  locked waits for it to be unlocked, and is forgotten if it is not.
+- **Where a Mac's sound goes in High Performance.** With the desktop sized
+  to fit, the Mac sends its sound to the device and its own speakers are
+  silent until the session ends, even with its sound turned off in the app:
+  macOS does that, and refuses the video without a receiver for its sound.
+  With Remote Display it keeps its sound. Measured on the test Mac; the
+  sound settings and the read-me now say so. Asked about by zwpaper in #19.
+
 ## 1.6.1
 
 - **A star, if OpenScreens is useful to you.** The app is free, and a star

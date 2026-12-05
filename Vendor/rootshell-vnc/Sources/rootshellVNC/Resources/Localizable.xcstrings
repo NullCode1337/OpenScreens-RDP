@@ -22576,6 +22576,16 @@
         }
       }
     },
+    "The connection dropped while copying, and the copy started again once it was back. A file begun before the drop may be there twice, once incomplete." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "复制时连接中断，连接恢复后已重新开始复制。断开前已开始复制的文件可能会出现两份，其中一份不完整。"
+          }
+        }
+      }
+    },
     "The dropped items couldn't be read." : {
       "localizations" : {
         "zh-Hans" : {

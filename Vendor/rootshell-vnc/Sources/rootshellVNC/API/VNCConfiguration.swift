@@ -28,6 +28,9 @@ public struct VNCConfiguration: Sendable {
     public typealias CertificateValidationHandler = VNCCertificateValidationHandler
     public typealias ServerKeyValidationRequest = VNCServerKeyValidationRequest
     public typealias ServerKeyValidationHandler = VNCServerKeyValidationHandler
+    public typealias SessionChoiceRequest = VNCAppleSessionChoiceRequest
+    public typealias SessionChoice = VNCAppleSessionChoice
+    public typealias SessionChoiceHandler = VNCAppleSessionChoiceHandler
 
     /// Security negotiation policy. Automatic is the zero-configuration
     /// default and adapts to Apple and conventional RFB servers.
@@ -43,6 +46,11 @@ public struct VNCConfiguration: Sendable {
     /// servers cannot be opened without a handler: hosts show the key's
     /// signature the first time and remember the answer.
     public var serverKeyValidationHandler: VNCServerKeyValidationHandler?
+
+    /// Called when a Mac whose console belongs to someone else offers both
+    /// to share that console and to log the account in to a separate
+    /// session. Without a handler the console is shared.
+    public var sessionChoiceHandler: VNCAppleSessionChoiceHandler?
 
     /// Whether the server has to present a certificate or a key, so that
     /// only VeNCrypt inside TLS and RSA-AES will do. Set this for a server

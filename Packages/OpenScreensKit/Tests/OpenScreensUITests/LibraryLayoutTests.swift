@@ -2,6 +2,7 @@
 import AppKit
 import Foundation
 import OpenScreensCore
+import RFBTestServer
 import SwiftUI
 import Testing
 @testable import OpenScreensUI
@@ -28,6 +29,35 @@ struct LibraryLayoutTests {
             library: LibraryStore(fileURL: nil, backupsDirectory: nil),
             settings: settings,
             credentials: CredentialStore(storage: InMemorySecretStorage()))
+    }
+
+    @Test(arguments: [CGSize(width: 320, height: 200),
+                      CGSize(width: 640, height: 200),
+                      CGSize(width: 200, height: 320)])
+    func aPreviewKeepsTheCardInsideItsColumn(_ screenSize: CGSize) throws {
+        let model = try makeModel()
+        let computer = Computer(name: "Studio", host: "studio.local", settings: .defaults(for: .mac))
+        let image = try #require(DemoDesktop.testCard(
+            width: Int(screenSize.width), height: Int(screenSize.height)))
+        model.previews.save(image, for: computer.id)
+
+        for width in [150.0, 220.0, 340.0] {
+            let placeholder = ImageRenderer(content: ComputerCard(computer: computer)
+                .environment(model))
+            placeholder.proposedSize = ProposedViewSize(width: width, height: nil)
+            model.settings.savesSessionPreviews = false
+            let withoutPreview = try #require(placeholder.nsImage).size
+
+            model.settings.savesSessionPreviews = true
+            let preview = ImageRenderer(content: ComputerCard(computer: computer, isSelected: true)
+                .environment(model))
+            preview.proposedSize = ProposedViewSize(width: width, height: nil)
+            let withPreview = try #require(preview.nsImage).size
+            #expect(abs(withPreview.width - width) < 1,
+                    "preview card exceeds its column: \(withPreview), column \(width)")
+            #expect(abs(withPreview.height - withoutPreview.height) < 1,
+                    "preview changes the card height: \(withPreview) vs \(withoutPreview)")
+        }
     }
 
     /// The library in a window of the smallest size the app allows, and the

@@ -90,11 +90,16 @@ public final class RemoteCanvasView: NSView {
                 track(.focus)
             }
             NotificationCenter.default.addObserver(
+                self, selector: #selector(windowDidBecomeKey),
+                name: NSWindow.didBecomeKeyNotification, object: window)
+            NotificationCenter.default.addObserver(
                 self, selector: #selector(windowDidResignKey),
                 name: NSWindow.didResignKeyNotification, object: window)
+            session.clipboard.setHostWindowActive(window?.isKeyWindow ?? true)
         } else {
             isTracking = false
             NotificationCenter.default.removeObserver(self)
+            session.clipboard.setHostWindowActive(false)
             releaseAllInput()
             stopEdgePan()
         }
@@ -105,7 +110,12 @@ public final class RemoteCanvasView: NSView {
         needsLayout = true
     }
 
+    @objc private func windowDidBecomeKey() {
+        session.clipboard.setHostWindowActive(true)
+    }
+
     @objc private func windowDidResignKey() {
+        session.clipboard.setHostWindowActive(false)
         releaseAllInput()
     }
 
@@ -497,13 +507,42 @@ public final class RemoteCanvasView: NSView {
     public override func performKeyEquivalent(with event: NSEvent) -> Bool {
         guard window?.firstResponder === self,
               session.canSendInput,
-              session.settings.captureSystemShortcuts,
-              event.type == .keyDown,
-              pointerIsInside else {
+              event.type == .keyDown else {
             return super.performKeyEquivalent(with: event)
         }
-        keyDown(with: event)
-        return true
+        if session.settings.captureSystemShortcuts, pointerIsInside {
+            keyDown(with: event)
+            return true
+        }
+        // Standard editing shortcuts (⌘C/⌘V/⌘X/⌘A/⌘Z) belong to the focused
+        // remote screen even when the pointer is outside the canvas or system
+        // shortcut capture is turned off — otherwise AppKit routes them to the
+        // local Edit menu where they beep and never reach the remote computer.
+        let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        if mods == .command || mods == [.command, .shift],
+           let letter = commandLetter(of: event), Self.editingLetters.contains(letter) {
+            keyDown(with: event)
+            return true
+        }
+        return super.performKeyEquivalent(with: event)
+    }
+
+    private static let editingLetters: Set<Character> = ["c", "v", "x", "a", "z"]
+
+    /// The letter of a shortcut made with Command and without Control: the
+    /// one the keyboard's layout types, or, where that is no Latin letter, as
+    /// with Russian or Greek, the one the key has on a US keyboard, which is
+    /// the letter the Mac's own menus answer to then. A layout such as Dvorak
+    /// types a Latin letter of its own, and that is the shortcut.
+    private func commandLetter(of event: NSEvent) -> Character? {
+        let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        guard mods.contains(.command), !mods.contains(.control) else { return nil }
+        if let typed = event.charactersIgnoringModifiers?.lowercased(),
+           typed.count == 1, let letter = typed.first,
+           letter.isASCII, letter.isLetter {
+            return letter
+        }
+        return KeyCodes.usCharacter(forMacKeyCode: event.keyCode)?.lowercased().first
     }
 
     private var pointerIsInside: Bool {
@@ -513,7 +552,17 @@ public final class RemoteCanvasView: NSView {
 
     public override func keyDown(with event: NSEvent) {
         guard session.canSendInput else { return }
+        let letter = commandLetter(of: event)
+        if letter == "v" {
+            // Flush any pending local clipboard change into the FIFO input
+            // queue ahead of ⌘V so the remote Mac always pastes the latest
+            // local clipboard.
+            session.clipboard.syncLocalClipboardBeforePaste()
+        }
         session.hardwareKeyDown(stroke(for: event))
+        if letter == "c" || letter == "x" {
+            session.clipboard.noteRemoteCopyRequested()
+        }
         if event.modifierFlags.contains(.command) {
             // AppKit never delivers the key-up of a key pressed with Command
             // held, so the key is let go at once rather than left down.

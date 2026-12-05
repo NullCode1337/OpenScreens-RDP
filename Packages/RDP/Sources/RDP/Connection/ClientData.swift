@@ -107,11 +107,6 @@ enum ClientData {
         static let noAudioPlayback = InfoFlags(rawValue: 0x0008_0000)
     }
 
-    /// PERF_* flags: keep what makes a desktop look like itself.
-    static let performanceFlags: UInt32 =
-        0x0000_0080     // ENABLE_FONT_SMOOTHING
-        | 0x0000_0100   // ENABLE_DESKTOP_COMPOSITION
-
     static func clientInfo(configuration: RDPConfiguration, autoLogon: Bool) -> [UInt8] {
         let account = configuration.account
         var flags: InfoFlags = [
@@ -152,7 +147,7 @@ enum ClientData {
         w.bytes(directory)
         w.bytes(timeZone())
         w.u32le(0)                          // session id
-        w.u32le(performanceFlags)
+        w.u32le(configuration.experience.performanceFlags)
         w.u16le(0)                          // no auto-reconnect cookie
         return Array(w.data)
     }

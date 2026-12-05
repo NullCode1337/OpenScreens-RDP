@@ -215,6 +215,22 @@ From starting the app with an address to open until the other screen is on
 the glass: 1.6 seconds, in Standard and in High Performance, in 1.3.0 and
 now.
 
+## Windows' look, over Remote Desktop
+
+What a Remote Desktop session receives depends on how much of Windows' look
+it keeps. Measured with `rdp-probe` from Linux against a Windows 11
+Enterprise (26H2) virtual machine on the same PC, signing in to a session
+already open with Notepad and a dialog on a 1280 by 800 desktop, and
+counting every byte received in the first 10 seconds, twice each way:
+
+| Windows' look | Received in 10 seconds |
+|---|---|
+| All of it, as at the computer | 6.7 MB and 8.2 MB |
+| The wallpaper, a photograph, left out | 2.0 MB and 2.1 MB |
+| Wallpaper, window contents while dragging, animations, visual styles and font smoothing left out | 0.30 MB both times |
+
+Each part is a setting of its own on a Windows PC, under Windows Look.
+
 ## What was not measured
 
 - **A network.** Both ends are one Mac, so the delay is what the two

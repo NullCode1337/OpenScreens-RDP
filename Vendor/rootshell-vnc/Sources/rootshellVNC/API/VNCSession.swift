@@ -1204,6 +1204,7 @@ public final class VNCSession {
     private struct StandardDesktopSize: Equatable {
         var width: UInt16
         var height: UInt16
+        var scalePercent: Int?
     }
     /// Latest viewport reported while size updates were suspended.
     @ObservationIgnored
@@ -1733,6 +1734,21 @@ public final class VNCSession {
         }
     }
 
+    /// Type the active connection's password into whatever has the focus on
+    /// the remote screen, and nothing else: no click to focus a field,
+    /// nothing selected or deleted first, no Return after. A sign-in dialog,
+    /// a terminal and a web page each want something different around the
+    /// password, so that is left to the user. Modifiers are let go first,
+    /// so that keys still held for the shortcut that asked for the password
+    /// don't change what is typed.
+    public func typeSavedPassword() {
+        guard canSendLoginPassword, let password = activeCredentials?.password else { return }
+        logger.info("Typing the saved password")
+        lastLoginPasswordDeliveryNanos = DispatchTime.now().uptimeNanoseconds
+        sendPasswordInputEvents(Self.loginPasswordInputEvents(
+            password: password, pacedAsTypedText: pausesBetweenTypedKeys, pressesReturn: false))
+    }
+
     private func sendLoginPasswordNow(_ password: String) {
         logger.info("Sending approved login password input")
         lastLoginPasswordDeliveryNanos = DispatchTime.now().uptimeNanoseconds
@@ -1743,10 +1759,15 @@ public final class VNCSession {
         // the Windows key and A opens Quick Settings on Windows 11.
         let selectAllModifier = serverUsesAppleModifierConvention
             ? KeyboardInputHandler.keysymSuperL : KeyboardInputHandler.keysymControlL
-        let events = Self.loginPasswordFocusInputEvents(
+        sendPasswordInputEvents(Self.loginPasswordFocusInputEvents(
             x: focusX, y: focusY, selectAllModifier: selectAllModifier)
             + Self.loginPasswordInputEvents(
-                password: password, pacedAsTypedText: pausesBetweenTypedKeys)
+                password: password, pacedAsTypedText: pausesBetweenTypedKeys))
+    }
+
+    /// Sends a password's keys, and the clicks and pauses around them, in
+    /// order through the input queue.
+    private func sendPasswordInputEvents(_ events: [SessionInputEvent]) {
         for event in events {
             switch event {
             case .key(let downFlag, let keysym):
@@ -1789,13 +1810,15 @@ public final class VNCSession {
     }
 
     /// Construct the exact ordered input sequence used by
-    /// ``sendLoginPassword()``. Modifier releases prevent a locally held or
+    /// ``sendLoginPassword()``, and without the Return by
+    /// ``typeSavedPassword()``. Modifier releases prevent a locally held or
     /// remotely latched modifier from changing the password, while a small
     /// delay after each complete key tap gives login windows time to process
     /// secure text input without separating a key-down from its key-up.
     nonisolated static func loginPasswordInputEvents(
         password: String,
-        pacedAsTypedText: Bool = false
+        pacedAsTypedText: Bool = false,
+        pressesReturn: Bool = true
     ) -> [SessionInputEvent] {
         let modifierKeysyms: [UInt32] = [
             KeyboardInputHandler.keysymCapsLock,
@@ -1813,7 +1836,7 @@ public final class VNCSession {
         }
 
         let keysyms = password.map { KeyboardInputHandler.keysymForCharacter($0) }.filter { $0 != 0 }
-            + [KeyboardInputHandler.keysymReturn]
+            + (pressesReturn ? [KeyboardInputHandler.keysymReturn] : [])
         for (index, keysym) in keysyms.enumerated() {
             events.append(.key(downFlag: true, keysym: keysym))
             events.append(.key(downFlag: false, keysym: keysym))
@@ -2103,12 +2126,17 @@ public final class VNCSession {
     /// a real screen leaves it as it is. It works in every quality mode,
     /// and does nothing with a Mac, whose client-sized displays are made by
     /// ``updateRemoteDisplaySize(viewSize:displayScale:)``.
-    public func requestStandardDesktopSize(_ size: CGSize) {
+    ///
+    /// - Parameter scalePercent: How large a Remote Desktop session is to
+    ///   draw what is on the desktop, in percent of its normal size. A VNC
+    ///   server is not told.
+    public func requestStandardDesktopSize(_ size: CGSize, scalePercent: Int? = nil) {
         guard size.width.isFinite, size.height.isFinite,
               size.width >= 1, size.height >= 1 else { return }
         let wanted = StandardDesktopSize(
             width: UInt16(min(max(size.width.rounded(), 64), 16384)),
-            height: UInt16(min(max(size.height.rounded(), 64), 16384)))
+            height: UInt16(min(max(size.height.rounded(), 64), 16384)),
+            scalePercent: scalePercent)
         guard wanted != wantedStandardDesktopSize else { return }
         wantedStandardDesktopSize = wanted
         guard connectionState.isConnected, let transport = transportSession else { return }
@@ -2121,7 +2149,8 @@ public final class VNCSession {
                       self.transportSession === transport,
                       self.connectionState.isConnected else { return }
                 try await transport.requestStandardDesktopSize(
-                    pixelWidth: wanted.width, pixelHeight: wanted.height)
+                    pixelWidth: wanted.width, pixelHeight: wanted.height,
+                    scalePercent: wanted.scalePercent)
             } catch is CancellationError {
                 return
             } catch {
@@ -3177,6 +3206,18 @@ public final class VNCSession {
 
     private func handleDisconnected() {
         logger.info("Disconnected")
+        let willReconnect = reconnectTask != nil || Self.canRecoverConnection(
+            intentionallyDisconnected: intentionallyDisconnected,
+            endedByRemoteUser: endedByRemoteUser,
+            hasEstablishedConnection: hasEstablishedConnection,
+            hasCredentials: activeCredentials != nil,
+            policy: configuration.reconnectionPolicy)
+        // Told before the teardown, because a file upload decides there whether
+        // the lost socket is a blip worth waiting out or the end of the copy.
+        // A reconnect already under way has said so, with its own attempt.
+        if willReconnect, !connectionState.isReconnecting {
+            connectionState = .reconnecting(attempt: 1, delay: 0)
+        }
         cleanupTransport(clearCredentials: intentionallyDisconnected)
 
         // A manual configuration restart or media-bootstrap recovery already
@@ -3189,12 +3230,7 @@ public final class VNCSession {
             // Not a fault to recover from, now or on a later foreground edge.
             automaticRecoveryDeclined = true
         }
-        guard !intentionallyDisconnected,
-              !endedByRemoteUser,
-              hasEstablishedConnection,
-              activeCredentials != nil,
-              configuration.reconnectionPolicy.isEnabled,
-              configuration.reconnectionPolicy.maximumAttempts > 0 else {
+        guard willReconnect else {
             connectionState = .disconnected
             return
         }
@@ -3218,6 +3254,23 @@ public final class VNCSession {
         #endif
 
         scheduleReconnect()
+    }
+
+    /// The same gate `handleDisconnected` uses to choose between a reconnect
+    /// and a terminal close, lifted out so the teardown can be told first.
+    private static func canRecoverConnection(
+        intentionallyDisconnected: Bool,
+        endedByRemoteUser: Bool,
+        hasEstablishedConnection: Bool,
+        hasCredentials: Bool,
+        policy: VNCReconnectionPolicy
+    ) -> Bool {
+        !intentionallyDisconnected
+            && !endedByRemoteUser
+            && hasEstablishedConnection
+            && hasCredentials
+            && policy.isEnabled
+            && policy.maximumAttempts > 0
     }
 
     // MARK: - Private: Helpers
@@ -4192,6 +4245,7 @@ public final class VNCSession {
             securityPolicy: configuration.securityPolicy,
             certificateValidationHandler: configuration.certificateValidationHandler,
             serverKeyValidationHandler: configuration.serverKeyValidationHandler,
+            sessionChoiceHandler: configuration.sessionChoiceHandler,
             requiresServerIdentity: configuration.requiresServerIdentity)
         negotiatedCursorRendering = cursorRendering
         transportSession = transport
@@ -4207,7 +4261,8 @@ public final class VNCSession {
         if let wantedStandardDesktopSize {
             try await transport.requestStandardDesktopSize(
                 pixelWidth: wantedStandardDesktopSize.width,
-                pixelHeight: wantedStandardDesktopSize.height)
+                pixelHeight: wantedStandardDesktopSize.height,
+                scalePercent: wantedStandardDesktopSize.scalePercent)
         }
 
         startEventProcessing(transport: transport)
@@ -4252,7 +4307,8 @@ public final class VNCSession {
         if let wantedStandardDesktopSize {
             try await transport.requestStandardDesktopSize(
                 pixelWidth: wantedStandardDesktopSize.width,
-                pixelHeight: wantedStandardDesktopSize.height)
+                pixelHeight: wantedStandardDesktopSize.height,
+                scalePercent: wantedStandardDesktopSize.scalePercent)
         }
         startEventProcessing(transport: transport)
         try await transport.connect()
@@ -4349,12 +4405,12 @@ public final class VNCSession {
                         await transport.disconnect()
                     }
                     if !Self.isRetryableConnectionError(error) {
-                        self.cleanupTransport(clearCredentials: false)
                         // A bad password or an unsupported version does not
                         // become correct by dialing again, so this failure is
                         // the user's to resolve and must survive an app switch.
                         self.automaticRecoveryDeclined = true
                         self.connectionState = .failed(error.localizedDescription)
+                        self.cleanupTransport(clearCredentials: false)
                         return
                     }
                 } catch {
@@ -4366,11 +4422,11 @@ public final class VNCSession {
                 }
             }
 
-            self.cleanupTransport(clearCredentials: false)
             self.connectionState = .failed(
                 String(
                     localized: "Couldn’t reconnect after \(maximumAttempts) attempts. Check the network or server, then try again.",
                     bundle: .module))
+            self.cleanupTransport(clearCredentials: false)
         }
     }
 
@@ -4390,6 +4446,29 @@ public final class VNCSession {
     }
 
     var activeTransport: TransportSession? { transportSession }
+
+    /// The transport an in-flight upload should send its next message on.
+    ///
+    /// Nil while a reconnect is between sockets: the old transport is gone and
+    /// the replacement has not finished its handshake. The upload treats that
+    /// as "interrupted", parks itself, and resumes once capabilities return.
+    func uploadTransport() -> TransportSession? { transportSession }
+
+    /// The session lost its socket and is trying to come back. File transfers
+    /// read this to decide whether a dead transport means "retry shortly" or
+    /// "give up".
+    var isReconnecting: Bool { connectionState.isReconnecting }
+
+    /// Puts the session in the state `handleDisconnected` publishes before a
+    /// reconnect, so the file-transfer parking rule can be exercised without a
+    /// live server dropping out.
+    func simulateReconnectingForTesting() {
+        connectionState = .reconnecting(attempt: 1, delay: 0)
+    }
+
+    func setTransportForTesting(_ transport: TransportSession?) {
+        transportSession = transport
+    }
 
     /// Append input to one ordered, bounded pump. Redundant pointer positions
     /// and queued continuous-scroll samples are coalesced while button/key and

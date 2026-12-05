@@ -145,6 +145,22 @@
         }
       }
     },
+    "%@ is logged in to %@. You can share their screen, or log in as yourself in a separate session." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$@ is logged in to %2$@. You can share their screen, or log in as yourself in a separate session."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@已登录%2$@。你可以共享对方的屏幕，也可以在单独的会话中以你自己的身份登录。"
+          }
+        }
+      }
+    },
     "%@ is not a valid port number." : {
       "localizations" : {
         "zh-Hans" : {
@@ -449,6 +465,26 @@
         }
       }
     },
+    "A link asked to connect to %@:%lld, which is in your library. The settings and password saved for it are used." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "有链接请求连接到%1$@:%2$lld，它在你的资料库中。将使用为它保存的设置和密码。"
+          }
+        }
+      }
+    },
+    "A link asked to connect to %@:%lld. Connect only to a computer you trust." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "有链接请求连接到%1$@:%2$lld。请只连接你信任的电脑。"
+          }
+        }
+      }
+    },
     "A newer version than this one." : {
       "localizations" : {
         "zh-Hans" : {
@@ -655,6 +691,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "访问令牌只用于让OpenScreens读取你tailnet中的设备列表，不会用于其他用途。将tailnet保留为“-”即可使用令牌所属的tailnet。访问令牌最长90天后过期；OAuth客户端不会过期。"
+          }
+        }
+      }
+    },
+    "Animations" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "动画"
           }
         }
       }
@@ -949,6 +995,16 @@
         }
       }
     },
+    "Choosing a session" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在选择会话"
+          }
+        }
+      }
+    },
     "Clear" : {
       "localizations" : {
         "zh-Hans" : {
@@ -1145,6 +1201,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "连接到${computer}"
+          }
+        }
+      }
+    },
+    "Connect to %@?" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "连接到%@？"
           }
         }
       }
@@ -1585,6 +1651,16 @@
         }
       }
     },
+    "Custom" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自定义"
+          }
+        }
+      }
+    },
     "Decoder" : {
       "localizations" : {
         "zh-Hans" : {
@@ -1689,6 +1765,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "桌面大小"
+          }
+        }
+      }
+    },
+    "Desktop Wallpaper" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "桌面壁纸"
           }
         }
       }
@@ -1925,6 +2011,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "复制"
+          }
+        }
+      }
+    },
+    "Each one turned off is less for Windows to draw and send, which helps on a slow connection. A change reconnects the session." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "每关闭一项，Windows需要绘制和传送的内容就更少，这在网络较慢时有帮助。更改后会重新连接会话。"
           }
         }
       }
@@ -2307,6 +2403,16 @@
         }
       }
     },
+    "Font Smoothing" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "字体平滑"
+          }
+        }
+      }
+    },
     "Force Quit" : {
       "localizations" : {
         "zh-Hans" : {
@@ -2394,6 +2500,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Full Quality"
+          }
+        }
+      }
+    },
+    "Full Resolution" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "全分辨率"
           }
         }
       }
@@ -3211,6 +3327,16 @@
         }
       }
     },
+    "Log In as Yourself" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "以你自己的身份登录"
+          }
+        }
+      }
+    },
     "Look Up" : {
       "localizations" : {
         "zh-Hans" : {
@@ -3717,6 +3843,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "未提供服务器地址。"
+          }
+        }
+      }
+    },
+    "No session was chosen on %@." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未在%@上选择会话。"
           }
         }
       }
@@ -4881,12 +5017,12 @@
         }
       }
     },
-    "Remote Desktop sends the picture without losing any of its detail. Fit This Display has Windows make its desktop the size of the window." : {
+    "Remote Desktop sends the picture without losing any of its detail. Fit This Display has Windows make its desktop the size of the window. Windows Scale is how large Windows draws text and apps, as in its own Display settings." : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "远程桌面传送画面时不会丢失任何细节。“适合此显示器”会让Windows把桌面设为窗口的大小。"
+            "value" : "远程桌面传送画面时不会丢失任何细节。“适合此显示器”会让Windows把桌面设为窗口的大小。“Windows缩放”是Windows绘制文字和应用的大小，与它自己的“显示”设置中的相同。"
           }
         }
       }
@@ -5511,6 +5647,16 @@
         }
       }
     },
+    "Session Ended" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "会话已结束"
+          }
+        }
+      }
+    },
     "Sessions" : {
       "localizations" : {
         "zh-Hans" : {
@@ -5541,6 +5687,16 @@
         }
       }
     },
+    "Share %@'s Screen" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "共享%@的屏幕"
+          }
+        }
+      }
+    },
     "Share Clipboard" : {
       "localizations" : {
         "zh-Hans" : {
@@ -5567,6 +5723,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "共享链接"
+          }
+        }
+      }
+    },
+    "Share Their Screen" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "共享对方的屏幕"
           }
         }
       }
@@ -5791,12 +5957,32 @@
         }
       }
     },
+    "Someone Is Using This Mac" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "有人正在使用这台Mac"
+          }
+        }
+      }
+    },
     "Someone else connected to this session, here or from another device." : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "有人从这里或另一台设备连接到了此会话。"
+          }
+        }
+      }
+    },
+    "Someone is logged in to %@. You can share their screen, or log in as yourself in a separate session." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "有人已登录%@。你可以共享对方的屏幕，也可以在单独的会话中以你自己的身份登录。"
           }
         }
       }
@@ -5821,12 +6007,12 @@
         }
       }
     },
-    "Sound needs High Performance mode with the desktop sized to fit. Syncing adds a little delay and is best for watching video." : {
+    "Sound needs High Performance mode with the desktop sized to fit. The Mac's own speakers are then silent until the session ends, even with its sound off here: to keep the sound on the Mac, choose Remote Display. Syncing adds a little delay and is best for watching video." : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "声音需要High Performance模式，并将桌面大小设为“适合此显示器”。同步会增加少许延迟，最适合观看视频。"
+            "value" : "声音需要High Performance模式，并将桌面大小设为“适合此显示器”。此时即使这里关闭了声音，Mac自己的扬声器也会静音，直到会话结束；要让声音留在Mac上，请选择“远程显示器”。同步会增加少许延迟，最适合观看视频。"
           }
         }
       }
@@ -8083,6 +8269,16 @@
         }
       }
     },
+    "Visual Styles" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "视觉样式"
+          }
+        }
+      }
+    },
     "Waiting" : {
       "localizations" : {
         "zh-Hans" : {
@@ -8213,6 +8409,36 @@
         }
       }
     },
+    "Window Contents While Dragging" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "拖动时显示窗口内容"
+          }
+        }
+      }
+    },
+    "Windows Look" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Windows外观"
+          }
+        }
+      }
+    },
+    "Windows Scale" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Windows缩放"
+          }
+        }
+      }
+    },
     "Windows account name or email" : {
       "localizations" : {
         "zh-Hans" : {
@@ -8229,6 +8455,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Windows不允许此账户从这里登录。它可能已被停用、已过期，或只能在特定时间或特定电脑上使用。"
+          }
+        }
+      }
+    },
+    "Windows gets every pixel of this screen and draws everything larger to match, so text is sharp. It takes more to send." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Windows会获得此屏幕的每一个像素，并相应地把所有内容画得更大，让文字清晰锐利。需要传送的数据更多。"
           }
         }
       }
@@ -8329,6 +8565,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "你当前使用的是%@。"
+          }
+        }
+      }
+    },
+    "You logged out of %@, or your session there ended." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你已在%@上退出登录，或你在那里的会话已结束。"
           }
         }
       }

@@ -38,7 +38,8 @@ No account, no subscription, and nothing of this project's between you and your 
   Up. [How](#a-macs-trackpad-on-the-glass).
 - **Windows, with nothing to install.** Remote Desktop as Windows itself
   speaks it: signed in with Network Level Authentication, and every pixel
-  as Windows drew it. [More](#windows-with-nothing-to-install-on-it).
+  as Windows drew it. New in 1.6.2: its look and scale, PC by PC.
+  [More](#windows-with-nothing-to-install-on-it).
 - **A folding iPhone is a laptop.** Stand an iPhone Duo up half open: the
   desktop above the fold, a MacBook's keyboard and trackpad below it.
   [See it](#an-iphone-duo-stood-up-is-a-laptop).
@@ -176,6 +177,12 @@ with your Windows account. Nothing goes on the PC.
   pointer as Windows draws it, with its shadow.
 - **A desktop the size of your screen.** Windows makes its desktop fit
   the window or the iPhone or iPad, and again whenever that changes.
+- **Windows as you want it, PC by PC.** Wallpaper, window contents while
+  dragging, animations, visual styles and font smoothing, each on or off.
+  What is left out is not sent: 0.3 MB in a session's first 10 seconds,
+  against 6.7 to 8.2 MB with all of it. Windows Scale is Windows' own, 100%
+  to 500%, and Full Resolution gives Windows every pixel of a Retina
+  screen, so text is sharp instead of scaled up.
 - **Typing that just works.** What your keyboard types arrives as typed,
   whatever keyboard layout Windows uses, and shortcuts with Ctrl, Alt or
   the Windows key are keys. Key Positions sends every key by its place
@@ -368,7 +375,8 @@ to the same Macs. What OpenScreens adds:
   you touch the remote screen. A keyboard slides the picture up instead of
   shrinking it.
 - Shortcuts in one tap — Mission Control, Spotlight, Control-Alt-Delete — and
-  your own. Type Text sends a whole paragraph as keystrokes.
+  your own. Type Text sends a whole paragraph as keystrokes, and Type
+  Password types the saved password where the cursor is.
 
 **Getting there**
 
@@ -397,6 +405,9 @@ to the same Macs. What OpenScreens adds:
 
 - Shared clipboard. Curtain mode, which blanks the remote Mac's own screen
   while you work. Observe only. Lock the remote Mac when you disconnect.
+- **A Mac someone else is using** asks, as Apple's Screen Sharing does,
+  whether to share their screen or log you in to a session of your own
+  beside theirs, which goes on undisturbed (in High Performance).
 - **Drag and drop with a Mac.** Drop files on the picture and they are
   copied into whatever they land on there, a folder or the desktop. Drag
   files on the Mac to the top of the picture to copy them back. Or choose
@@ -610,8 +621,16 @@ is measured.
 
 ## Known limits
 
-- Choosing between the Mac's login window and a user's own session is not
-  supported; a connection is always to the session the Mac offers.
+- A Mac someone else is logged in to offers a session of your own beside
+  theirs only in High Performance. In Standard and Full Quality it shares
+  their screen.
+- In High Performance with the desktop sized to fit, macOS takes the Mac's
+  own display offline for the session. Its speakers are silent until the
+  session ends, even with the Mac's sound turned off in OpenScreens, and
+  with Night Shift on, the display can come back without its tint until
+  Night Shift is turned off and on again. macOS does that, not the app.
+  With Remote Display, the Mac keeps its display, its sound and its Night
+  Shift.
 - Emoji and other characters outside Unicode's basic plane cannot be typed
   into a Mac as keystrokes. Paste them instead.
 - An SSH server that only offers an RSA host key, or only

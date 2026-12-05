@@ -298,6 +298,10 @@ public final class VNCClipboardSynchronizer {
     @ObservationIgnored
     private var needsForegroundReconciliation = false
     @ObservationIgnored
+    private var hasSyncedAnyClipboard = false
+    @ObservationIgnored
+    private var remoteCopyRequested = false
+    @ObservationIgnored
     private var invalidated = false
 
     /// Create clipboard synchronization for a VNC session using the platform's
@@ -433,6 +437,34 @@ public final class VNCClipboardSynchronizer {
         }
     }
 
+    /// Synchronously flush any pending local clipboard change right before
+    /// forwarding a paste shortcut (e.g. ⌘V) so the remote computer receives
+    /// the latest clipboard ahead of the keystroke. Also covers content copied
+    /// before the session connected when neither side has synced yet, unless
+    /// the remote computer was told to copy since: what it copies is newer.
+    public func syncLocalClipboardBeforePaste() {
+        guard !invalidated, sharedClipboardEnabled, isEligible, canSend() else { return }
+        if needsForegroundReconciliation {
+            reconcileAfterForegroundIfPossible()
+            if hasSyncedAnyClipboard { return }
+        }
+        if clipboard.changeCount != observedLocalChangeCount {
+            flushLocalClipboard()
+            return
+        }
+        if !hasSyncedAnyClipboard, !remoteCopyRequested {
+            flushLocalClipboard()
+        }
+    }
+
+    /// The remote computer was just sent a copy or cut shortcut. Its
+    /// clipboard may change a moment later, before it says so, and a paste
+    /// in between must not send what this device held from before the
+    /// session over it.
+    public func noteRemoteCopyRequested() {
+        remoteCopyRequested = true
+    }
+
     /// Focus participation is separate from application activity: switching
     /// panes must not replay a stale clipboard into a newly focused server.
     public func setHostFocused(_ focused: Bool) {
@@ -498,6 +530,7 @@ public final class VNCClipboardSynchronizer {
         guard !invalidated else { return }
         latestRemoteContent = content
         remoteGeneration &+= 1
+        hasSyncedAnyClipboard = true
 
         if pendingManualGet {
             pendingManualGet = false
@@ -544,6 +577,8 @@ public final class VNCClipboardSynchronizer {
             // pending until this same connection comes back.
         case .connecting:
             clearRemoteCache()
+            hasSyncedAnyClipboard = false
+            remoteCopyRequested = false
             // A fresh connect may target another server. Never bridge local
             // changes accumulated while the prior connection was closed.
             establishBaseline()
@@ -581,6 +616,7 @@ public final class VNCClipboardSynchronizer {
     }
 
     private func transmit(_ content: VNCClipboardContent) {
+        hasSyncedAnyClipboard = true
         send(content)
         if let text = content.plainText {
             onTransfer?(.deviceToRemote, text)
@@ -768,7 +804,7 @@ public final class VNCClipboardSynchronizer {
             object: nil,
             queue: .main
         ) { [weak self] _ in
-            Task { @MainActor [weak self] in
+            MainActor.assumeIsolated {
                 self?.applicationWillResignActive()
             }
         })
@@ -777,7 +813,7 @@ public final class VNCClipboardSynchronizer {
             object: nil,
             queue: .main
         ) { [weak self] _ in
-            Task { @MainActor [weak self] in
+            MainActor.assumeIsolated {
                 self?.applicationDidBecomeActive()
             }
         })

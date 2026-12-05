@@ -197,6 +197,7 @@ struct SessionWindow: View {
             return prompt.subject == .sshServer
                 ? String(localized: "Verifying the SSH server")
                 : String(localized: "Verifying the computer")
+        case .awaitingSessionChoice: return String(localized: "Choosing a session")
         case .failed: return String(localized: "Not connected")
         case .ended: return ""
         }

@@ -82,6 +82,9 @@ private actor SuccessfulRFBConnection: RFBConnection {
     private var sentFramebufferUpdateRequests = 0
     private var latestFramebufferUpdateRequest: Data?
     private var sentMessageCounts: [UInt8: Int] = [:]
+    /// Everything the client sent, and where a test started looking.
+    private var sentData = Data()
+    private var sentMark = 0
     private let recordsFramebufferUpdateRequests: Bool
 
     init(
@@ -135,6 +138,17 @@ private actor SuccessfulRFBConnection: RFBConnection {
         if let type = data.first {
             sentMessageCounts[type, default: 0] += 1
         }
+        sentData.append(data)
+    }
+
+    /// Starts what ``sentSinceMark()`` returns from here.
+    func markSent() {
+        sentMark = sentData.count
+    }
+
+    /// What the client sent since ``markSent()``.
+    func sentSinceMark() -> Data {
+        sentData.subdata(in: sentMark..<sentData.count)
     }
 
     func close() {
@@ -838,6 +852,81 @@ final class VNCConfigurationTransportTests: XCTestCase {
             "A previous connection's delivery debounce must not suppress "
                 + "the next connection's login prompt")
         session.disconnect()
+    }
+
+    /// Type Password types the saved password where the focus is, and
+    /// nothing else: no click, nothing selected or deleted, no Return.
+    @MainActor
+    func testTypingTheSavedPasswordSendsItsKeysAndNothingElse() async throws {
+        let recorder = SuccessfulProviderRecorder()
+        var configuration = VNCConfiguration()
+        configuration.transportProvider = { host, port in
+            recorder.makeConnection(host: host, port: port)
+        }
+        let session = VNCSession(configuration: configuration)
+        try await session.connect(credentials: VNCCredentials(
+            host: "typing.test", port: 5900, password: "Pw1é"))
+        let connected = await waitUntil {
+            recorder.createdConnections.count == 1 && session.connectionState.isConnected
+        }
+        XCTAssertTrue(connected)
+        let connection = try XCTUnwrap(recorder.createdConnections.first)
+        // Whatever the session sends on its own once connected goes first.
+        try? await Task.sleep(for: .milliseconds(300))
+        await connection.markSent()
+
+        session.typeSavedPassword()
+
+        var keys: [(down: Bool, keysym: UInt32)] = []
+        var others: [UInt8] = []
+        let deadline = ContinuousClock.now + .seconds(3)
+        repeat {
+            (keys, others) = Self.inputMessages(in: await connection.sentSinceMark())
+            if keys.filter({ $0.down }).count >= 4 { break }
+            try? await Task.sleep(for: .milliseconds(20))
+        } while ContinuousClock.now < deadline
+        // A little longer, for anything that would come after the password.
+        try? await Task.sleep(for: .milliseconds(200))
+        (keys, others) = Self.inputMessages(in: await connection.sentSinceMark())
+
+        XCTAssertEqual(keys.filter { $0.down }.map { $0.keysym }, [0x50, 0x77, 0x31, 0xE9])
+        XCTAssertFalse(keys.contains { $0.keysym == KeyboardInputHandler.keysymReturn })
+        XCTAssertFalse(keys.contains { $0.keysym == KeyboardInputHandler.keysymBackspace })
+        // Every modifier is let go and none is pressed.
+        XCTAssertFalse(keys.contains { $0.down && $0.keysym >= 0xFFE1 && $0.keysym <= 0xFFEE })
+        XCTAssertEqual(others.filter { $0 == 5 }, [], "a click was sent")
+        session.disconnect()
+    }
+
+    /// Key events and the types of other messages in what a client sent,
+    /// for a stream of input and framebuffer requests.
+    private static func inputMessages(
+        in data: Data
+    ) -> (keys: [(down: Bool, keysym: UInt32)], others: [UInt8]) {
+        var keys: [(down: Bool, keysym: UInt32)] = []
+        var others: [UInt8] = []
+        var index = data.startIndex
+        while index < data.endIndex {
+            let type = data[index]
+            let length: Int
+            switch type {
+            case 3: length = 10 // FramebufferUpdateRequest
+            case 4: length = 8  // KeyEvent
+            case 5: length = 6  // PointerEvent
+            default:
+                others.append(type)
+                return (keys, others)
+            }
+            guard index + length <= data.endIndex else { break }
+            if type == 4 {
+                let keysym = data[(index + 4)..<(index + 8)].reduce(UInt32(0)) { $0 << 8 | UInt32($1) }
+                keys.append((data[index + 1] != 0, keysym))
+            } else {
+                others.append(type)
+            }
+            index += length
+        }
+        return (keys, others)
     }
 
     @MainActor

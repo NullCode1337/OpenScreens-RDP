@@ -23,6 +23,17 @@ public struct ConnectionSettings: Codable, Hashable, Sendable {
     /// Brightness multiplier applied to the picture on HDR-capable screens.
     public var brightnessBoost: Double
 
+    // MARK: Remote Desktop
+
+    /// How much of Windows' look a Remote Desktop session keeps.
+    public var windowsLook: WindowsLook
+    /// How large Windows draws text, apps and the rest, in percent, as its
+    /// own Scale setting has it: 100 to 500.
+    public var windowsScale: Int
+    /// Give Windows a desktop with every pixel of this screen, and have it
+    /// draw that much larger, so what is on it is sharp and the same size.
+    public var windowsFullResolution: Bool
+
     // MARK: Sound
 
     public var remoteAudio: Bool
@@ -88,6 +99,9 @@ public struct ConnectionSettings: Codable, Hashable, Sendable {
         colorDepth: ColorDepth = .full,
         frameRate: Int = 60,
         brightnessBoost: Double = 1.0,
+        windowsLook: WindowsLook = WindowsLook(),
+        windowsScale: Int = 100,
+        windowsFullResolution: Bool = false,
         remoteAudio: Bool = true,
         syncVideoToAudio: Bool = false,
         pictureInPicture: PictureInPictureMode = .onDemand,
@@ -119,6 +133,9 @@ public struct ConnectionSettings: Codable, Hashable, Sendable {
         self.colorDepth = colorDepth
         self.frameRate = frameRate
         self.brightnessBoost = brightnessBoost
+        self.windowsLook = windowsLook
+        self.windowsScale = Self.usableWindowsScale(windowsScale)
+        self.windowsFullResolution = windowsFullResolution
         self.remoteAudio = remoteAudio
         self.syncVideoToAudio = syncVideoToAudio
         self.pictureInPicture = pictureInPicture
@@ -163,6 +180,11 @@ public struct ConnectionSettings: Codable, Hashable, Sendable {
         }
         frameRate = min(max(try c.decodeIfPresent(Int.self, forKey: .frameRate) ?? d.frameRate, 1), 240)
         brightnessBoost = try number(.brightnessBoost, in: 0.25...4, default: d.brightnessBoost)
+        windowsLook = try c.decodeIfPresent(WindowsLook.self, forKey: .windowsLook) ?? d.windowsLook
+        windowsScale = Self.usableWindowsScale(
+            try c.decodeIfPresent(Int.self, forKey: .windowsScale) ?? d.windowsScale)
+        windowsFullResolution = try c.decodeIfPresent(Bool.self, forKey: .windowsFullResolution)
+            ?? d.windowsFullResolution
         remoteAudio = try c.decodeIfPresent(Bool.self, forKey: .remoteAudio) ?? d.remoteAudio
         syncVideoToAudio = try c.decodeIfPresent(Bool.self, forKey: .syncVideoToAudio) ?? d.syncVideoToAudio
         pictureInPicture = try c.decodeIfPresent(PictureInPictureMode.self, forKey: .pictureInPicture)
@@ -200,6 +222,49 @@ public struct ConnectionSettings: Codable, Hashable, Sendable {
     /// widest window that cannot be made narrower, System Settings.
     public var minimumDesktopSize: CGSize {
         moreSpace ? CGSize(width: 1024, height: 600) : CGSize(width: 720, height: 600)
+    }
+
+    /// The scales Windows offers in its own settings, the ones most chosen.
+    public static let windowsScales = [100, 125, 150, 175, 200]
+    /// The scales Remote Desktop can ask Windows for.
+    public static let windowsScaleRange = 100...500
+
+    static func usableWindowsScale(_ percent: Int) -> Int {
+        min(max(percent, windowsScaleRange.lowerBound), windowsScaleRange.upperBound)
+    }
+
+    /// How many of a desktop's pixels go to each of this screen's points,
+    /// for a screen with `displayScale` pixels to the point.
+    ///
+    /// One, unless the desktop is to have every pixel of the screen. Then as
+    /// many as the screen has, but no more than Windows can draw large
+    /// enough for: a desktop with three times the pixels has to be drawn at
+    /// three times the scale to look the same size, and Windows goes up to
+    /// 500%, so 200% on a screen with three pixels to the point gives a
+    /// desktop with two and a half.
+    public func windowsPixelsPerPoint(displayScale: CGFloat) -> CGFloat {
+        guard windowsFullResolution, displayScale.isFinite, displayScale > 1 else { return 1 }
+        let room = CGFloat(Self.windowsScaleRange.upperBound) / CGFloat(windowsScale)
+        return max(1, min(displayScale, room))
+    }
+
+    /// The scale to ask Windows for on a screen with `displayScale` pixels
+    /// to the point: the one chosen, and as much again as the desktop has
+    /// more pixels than the screen has points.
+    public func windowsScalePercent(displayScale: CGFloat) -> Int {
+        let scaled = (CGFloat(windowsScale) * windowsPixelsPerPoint(displayScale: displayScale)).rounded()
+        return Self.usableWindowsScale(Int(scaled))
+    }
+
+    /// The desktop, in pixels, to ask Windows for so it fits a view of this
+    /// many points; `nil` for a view with no size. See
+    /// ``StandardDesktop/size(fitting:minimum:)``.
+    public func windowsDesktopSize(fitting room: CGSize, displayScale: CGFloat) -> CGSize? {
+        let perPoint = windowsPixelsPerPoint(displayScale: displayScale)
+        let minimum = minimumDesktopSize
+        return StandardDesktop.size(
+            fitting: CGSize(width: room.width * perPoint, height: room.height * perPoint),
+            minimum: CGSize(width: minimum.width * perPoint, height: minimum.height * perPoint))
     }
 
     /// These settings with what a folding phone wants for the way it is being
@@ -299,6 +364,47 @@ public enum QualityMode: String, Codable, CaseIterable, Identifiable, Sendable {
     public init(from decoder: any Decoder) throws {
         let raw = try decoder.singleValueContainer().decode(String.self)
         self = QualityMode(rawValue: raw) ?? .standard
+    }
+}
+
+/// How much of Windows' look a Remote Desktop session keeps. Everything is
+/// kept to begin with, as at the computer; each part left out is less for
+/// Windows to draw and send.
+public struct WindowsLook: Codable, Hashable, Sendable {
+    /// The picture behind the desktop's icons, or a plain colour.
+    public var wallpaper: Bool
+    /// What is in a window, or only its outline, while it is moved or resized.
+    public var windowContentsWhileDragging: Bool
+    /// Windows, menus and tooltips moving and fading as they open and close.
+    public var animations: Bool
+    /// Windows, buttons and the taskbar drawn in Windows' theme, or plainly.
+    public var visualStyles: Bool
+    /// Smoothed text, with ClearType.
+    public var fontSmoothing: Bool
+
+    public init(
+        wallpaper: Bool = true,
+        windowContentsWhileDragging: Bool = true,
+        animations: Bool = true,
+        visualStyles: Bool = true,
+        fontSmoothing: Bool = true
+    ) {
+        self.wallpaper = wallpaper
+        self.windowContentsWhileDragging = windowContentsWhileDragging
+        self.animations = animations
+        self.visualStyles = visualStyles
+        self.fontSmoothing = fontSmoothing
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let d = WindowsLook()
+        wallpaper = try c.decodeIfPresent(Bool.self, forKey: .wallpaper) ?? d.wallpaper
+        windowContentsWhileDragging = try c.decodeIfPresent(Bool.self, forKey: .windowContentsWhileDragging)
+            ?? d.windowContentsWhileDragging
+        animations = try c.decodeIfPresent(Bool.self, forKey: .animations) ?? d.animations
+        visualStyles = try c.decodeIfPresent(Bool.self, forKey: .visualStyles) ?? d.visualStyles
+        fontSmoothing = try c.decodeIfPresent(Bool.self, forKey: .fontSmoothing) ?? d.fontSmoothing
     }
 }
 

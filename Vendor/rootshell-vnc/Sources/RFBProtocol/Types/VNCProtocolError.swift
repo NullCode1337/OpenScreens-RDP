@@ -36,6 +36,14 @@ public enum VNCProtocolError: Error, Sendable, Equatable, LocalizedError {
     /// certificate or the key the server presented.
     public static let serverIdentityRejectedReason = "The server's identity was not trusted"
 
+    /// The reason a sign-in ends with when the host chose no session on a
+    /// Mac someone else is using.
+    public static let sessionChoiceDeclinedReason = "No session was chosen"
+
+    /// The reason a session ends with when the Mac closed a separate
+    /// session the viewer logged in to, as it does when that session logs out.
+    public static let ownSessionEndedReason = "You logged out, or your session on the Mac ended"
+
     /// The reason a sign-in ends with when a server that has to prove its
     /// identity offers no way of signing in that would.
     public static let serverIdentityMissingReason = "The server does not offer to prove its identity"

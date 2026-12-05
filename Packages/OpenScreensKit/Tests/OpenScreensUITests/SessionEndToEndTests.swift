@@ -1151,12 +1151,42 @@ struct SessionEndToEndTests {
 
     /// It closes once the session needs the person, or has ended: they have
     /// to come back to the app for it.
+    /// A Mac someone else is using puts its question again on every
+    /// reconnection. The user is asked once for each connection they make;
+    /// trying again is a new one.
+    @Test func aMacSomeoneElseIsUsingIsAskedAboutOncePerConnection() async throws {
+        let (session, server, _) = try await makeSession()
+        defer { server.stop() }
+        let request = VNCConfiguration.SessionChoiceRequest(
+            host: "127.0.0.1", port: 5900, consoleUserName: "Agent")
+        let isAsking = {
+            if case .awaitingSessionChoice = session.phase { return true }
+            return false
+        }
+
+        let first = Task { await session.chooseSession(request) }
+        #expect(await waitUntil { isAsking() })
+        #expect(session.phase == .awaitingSessionChoice(.init(consoleUserName: "Agent")))
+        session.answerSessionChoice(.ownSession)
+        #expect(await first.value == .ownSession)
+
+        #expect(await session.chooseSession(request) == .ownSession)
+        #expect(!isAsking())
+
+        session.retry()
+        let again = Task { await session.chooseSession(request) }
+        #expect(await waitUntil { isAsking() })
+        session.end()
+        #expect(await again.value == nil)
+    }
+
     @Test func aWindowClosesOnceTheSessionNeedsSomeoneOrHasEnded() {
         let signIn = RemoteSession.CredentialPrompt(message: nil, username: "", asksForUsername: true)
         let key = RemoteSession.HostKeyPrompt(
             host: "example", port: 22, keyType: "ssh-ed25519", fingerprint: "SHA256:x")
         #expect(!RemoteSession.Phase.awaitingCredentials(signIn).keepsPictureInPicture)
         #expect(!RemoteSession.Phase.awaitingHostKey(key).keepsPictureInPicture)
+        #expect(!RemoteSession.Phase.awaitingSessionChoice(.init(consoleUserName: "Agent")).keepsPictureInPicture)
         #expect(!RemoteSession.Phase.failed("The computer did not answer.").keepsPictureInPicture)
         #expect(!RemoteSession.Phase.ended.keepsPictureInPicture)
         #expect(!RemoteSession.Phase.idle.keepsPictureInPicture)

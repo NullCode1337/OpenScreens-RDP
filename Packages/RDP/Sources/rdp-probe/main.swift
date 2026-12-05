@@ -81,6 +81,21 @@ var configuration = RDPConfiguration(
     clientName: "rdp-probe", desktopWidth: width, desktopHeight: height,
     desktopScaleFactor: scale, deviceScaleFactor: RDPConfiguration.deviceScaleFactor(forPercent: scale))
 configuration.clipboard = true
+// RDP_EXPERIENCE="wallpaper=0,drag=0,animations=0,styles=0,smoothing=0,composition=0"
+for setting in (ProcessInfo.processInfo.environment["RDP_EXPERIENCE"] ?? "").split(separator: ",") {
+    let parts = setting.split(separator: "=")
+    guard parts.count == 2 else { continue }
+    let on = parts[1] != "0"
+    switch parts[0] {
+    case "wallpaper": configuration.experience.wallpaper = on
+    case "drag": configuration.experience.windowContentsWhileDragging = on
+    case "animations": configuration.experience.animations = on
+    case "styles": configuration.experience.visualStyles = on
+    case "smoothing": configuration.experience.fontSmoothing = on
+    case "composition": configuration.experience.desktopComposition = on
+    default: say("unknown experience setting \(parts[0])")
+    }
+}
 let client = RDPClient(configuration: configuration, dial: {
     let stream = try await SocketByteStream.connect(host: host, port: port)
     say("\(stamp()) connected to \(host):\(port)")

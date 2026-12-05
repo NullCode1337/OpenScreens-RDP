@@ -243,6 +243,64 @@ information that follows, then offers a second video stream for it.
 
 The name is what the Mac shows for the display in its Displays settings.
 
+## When someone else is at the console
+
+A viewer that signs in as an account other than the one at the console can
+be asked which session it wants, if it asks to be: bit `0x40` of its
+one-byte ClientInit. With `0xc1` the Mac asked; with `0x81` it logged `do
+NOT send session select info to viewer` and shared the console straight
+away. ServerInit says when the question is coming, with bit `0x04` of its
+flags: a Mac with another user at the console sent `0x56` to a viewer that
+set `0x40`, and `0x52` to one that didn't, as did a Mac nobody else was
+using. Straight after ServerInit, before anything else, the server sends:
+
+```
+<size: u16>               74, the size of what follows
+00 01                     version
+<actions: u32>            bit 0: ask the user at the console; bit 1: share the console;
+                          bit 2: a separate session for the viewer
+00 00 00 00
+<user>                    64 bytes, UTF-8, zero padded: who is at the console
+```
+
+and waits for the answer, for minutes if need be, so a viewer can put the
+question to its user:
+
+```
+00 48                     size, 72
+00 01                     version
+00 00 00 00
+<action: u8>
+00
+<viewer>                  64 bytes, UTF-8, zero padded: the viewer's name
+```
+
+The server replies with `<size: u16>`, a version and a status byte, zero for
+success, padded to the size. A viewer that reads past the question instead
+takes it for a framebuffer update: the user's name lands where a rectangle's
+encoding goes ("Agen" for `Agent`) and the next byte is taken for a message
+type.
+
+Action 2 in this form, 74 bytes in all, logs in the account the viewer
+signed in as, on a virtual display beside the console's session, which
+keeps the console. If that account is already logged in that way, the
+viewer joins its session. The server's own log, `log stream --process
+screensharingd`, narrates the exchange: `cmdPtr->cmd 2`, then `connect
+virtual display`.
+
+Logging out of that session ends the connection with nothing sent first.
+The server logs `SESSION LOGOUT` and `DisconnectViewersSilently`, and the
+viewer reads the end of the stream, not a reset. A viewer that then
+reconnects by itself and answers 2 again logs the account straight back in,
+in a new session.
+
+Apple's viewer sends a longer form of the answer: version 2, size 200 and
+202 bytes in all, with a user name and a password of 64 bytes each,
+encrypted with the session's key, 74 and 138 bytes from its start. That is
+what `screensharingd` reads from it; the form itself was not seen on the
+wire. The server logs the user in without them, so it was not needed and
+was not tried.
+
 ## What this means for a viewer
 
 Sending characters makes typing independent of the two layouts and costs

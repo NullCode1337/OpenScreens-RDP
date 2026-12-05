@@ -7,6 +7,35 @@ private func hex(_ string: String) -> [UInt8] { Array(Data(hex: string)!) }
 @Suite("Connection PDUs")
 struct ConnectionPDUTests {
 
+    /// The performance flags close the extended part of the client info,
+    /// just before the length of an auto-reconnect cookie, which is none.
+    private func performanceFlags(_ experience: RDPExperience) -> UInt32 {
+        var configuration = RDPConfiguration(host: "pc", username: "user", password: "")
+        configuration.experience = experience
+        let info = ClientData.clientInfo(configuration: configuration, autoLogon: false)
+        let at = info.count - 6
+        #expect(info[info.count - 2] == 0 && info[info.count - 1] == 0)
+        return UInt32(info[at]) | UInt32(info[at + 1]) << 8 | UInt32(info[at + 2]) << 16 | UInt32(info[at + 3]) << 24
+    }
+
+    @Test func aDesktopAsAtTheComputerKeepsItsLookAndSmoothsText() {
+        // ENABLE_FONT_SMOOTHING and ENABLE_DESKTOP_COMPOSITION, nothing left out.
+        #expect(performanceFlags(RDPExperience()) == 0x180)
+    }
+
+    @Test func eachPartOfTheLookLeftOutIsAFlagOfItsOwn() {
+        #expect(performanceFlags(RDPExperience(wallpaper: false)) == 0x181)
+        #expect(performanceFlags(RDPExperience(windowContentsWhileDragging: false)) == 0x182)
+        #expect(performanceFlags(RDPExperience(animations: false)) == 0x184)
+        #expect(performanceFlags(RDPExperience(visualStyles: false)) == 0x188)
+        #expect(performanceFlags(RDPExperience(fontSmoothing: false)) == 0x100)
+        #expect(performanceFlags(RDPExperience(desktopComposition: false)) == 0x080)
+        let plain = RDPExperience(
+            wallpaper: false, windowContentsWhileDragging: false, animations: false,
+            visualStyles: false, fontSmoothing: false, desktopComposition: false)
+        #expect(performanceFlags(plain) == 0x00F)
+    }
+
     @Test func theConnectionRequestAsksForTLSAndNLA() {
         let request = Array(X224.connectionRequest(cookie: "user", protocols: [.ssl, .hybrid, .hybridEx]))
         let cookie = Array("Cookie: mstshash=user\r\n".utf8)

@@ -9,22 +9,27 @@ public struct RDPSessionOptions: Sendable, Equatable {
     public var clientName: String
     /// The Windows keyboard layout to start in, as a KLID.
     public var keyboardLayout: UInt32
-    /// How much Windows scales what it draws, in percent.
+    /// How much Windows scales what it draws, in percent, until a desktop
+    /// size is asked for with a scale of its own.
     public var scalePercent: Int
     /// Keys go by their place on the keyboard, and the computer's own layout
     /// decides what they type.
     public var keysByPosition: Bool
     public var clipboard: Bool
+    /// How much of Windows' look the session keeps.
+    public var look: WindowsLook
 
     public init(
         clientName: String, keyboardLayout: UInt32, scalePercent: Int = 100,
-        keysByPosition: Bool = false, clipboard: Bool = true
+        keysByPosition: Bool = false, clipboard: Bool = true,
+        look: WindowsLook = WindowsLook()
     ) {
         self.clientName = clientName
         self.keyboardLayout = keyboardLayout
         self.scalePercent = scalePercent
         self.keysByPosition = keysByPosition
         self.clipboard = clipboard
+        self.look = look
     }
 }
 
@@ -50,6 +55,8 @@ public final class RDPSessionDriver: ForeignSessionDriver, @unchecked Sendable {
     private var client: RDPClient?
     private var emit: (@Sendable (SessionEvent) -> Void)?
     private var wantedSize: (width: Int, height: Int)?
+    /// The scale last asked for with a desktop size, if one has been.
+    private var wantedScale: Int?
     private var hasDesktop = false
     private var outstandingUpdates = 0
     private var pictureWaiting = false
@@ -78,18 +85,26 @@ public final class RDPSessionDriver: ForeignSessionDriver, @unchecked Sendable {
     // MARK: Starting
 
     public func start(emit: @escaping @Sendable (SessionEvent) -> Void) async throws {
-        let size = locked { wantedSize } ?? (1600, 1000)
+        let (size, scale) = locked { (wantedSize, wantedScale) }
+        let desktop = size ?? (1600, 1000)
+        let percent = scale ?? options.scalePercent
         var configuration = RDPConfiguration(
             host: context.host,
             username: context.username ?? "",
             password: context.password,
             clientName: options.clientName,
-            desktopWidth: size.width,
-            desktopHeight: size.height,
-            desktopScaleFactor: options.scalePercent,
-            deviceScaleFactor: RDPConfiguration.deviceScaleFactor(forPercent: options.scalePercent),
+            desktopWidth: desktop.width,
+            desktopHeight: desktop.height,
+            desktopScaleFactor: percent,
+            deviceScaleFactor: RDPConfiguration.deviceScaleFactor(forPercent: percent),
             keyboardLayout: options.keyboardLayout)
         configuration.clipboard = options.clipboard
+        configuration.experience = RDPExperience(
+            wallpaper: options.look.wallpaper,
+            windowContentsWhileDragging: options.look.windowContentsWhileDragging,
+            animations: options.look.animations,
+            visualStyles: options.look.visualStyles,
+            fontSmoothing: options.look.fontSmoothing)
 
         let context = self.context
         let client = RDPClient(
@@ -399,13 +414,14 @@ public final class RDPSessionDriver: ForeignSessionDriver, @unchecked Sendable {
         try await client.setClipboard(text: text)
     }
 
-    public func requestDesktopSize(width: UInt16, height: UInt16) async throws {
-        let client = locked { () -> RDPClient? in
+    public func requestDesktopSize(width: UInt16, height: UInt16, scalePercent: Int?) async throws {
+        let (client, percent) = locked { () -> (RDPClient?, Int) in
             wantedSize = (Int(width), Int(height))
-            return hasDesktop ? self.client : nil
+            if let scalePercent { wantedScale = scalePercent }
+            return (hasDesktop ? self.client : nil, wantedScale ?? options.scalePercent)
         }
         try await client?.requestDesktopSize(
-            width: Int(width), height: Int(height), scalePercent: options.scalePercent)
+            width: Int(width), height: Int(height), scalePercent: percent)
     }
 
     // MARK: State

@@ -24,7 +24,11 @@ public protocol ForeignSessionDriver: AnyObject, Sendable {
 
     /// Asks for a desktop of this size. Before ``start(emit:)`` this is the
     /// size to connect with.
-    func requestDesktopSize(width: UInt16, height: UInt16) async throws
+    ///
+    /// - Parameter scalePercent: How much larger than at 100% the other
+    ///   computer is to draw what is on the desktop, where it can; `nil`
+    ///   leaves that to the driver.
+    func requestDesktopSize(width: UInt16, height: UInt16, scalePercent: Int?) async throws
 
     /// The consumer has applied the last framebuffer update and can take
     /// the next.
