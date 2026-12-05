@@ -452,4 +452,70 @@ struct GraphicsPipelineTests {
         #expect(diffTiles.count == 1)
         #expect(Array(diffTiles[0].pixels.prefix(4)) == [129, 129, 129, 0xFF])
     }
+
+    @Test func graphicsPipelineClearsMappingWhenSurfaceIDReused() throws {
+        var channels = DynamicChannels(channel: 1005)
+        var fb: Framebuffer? = Framebuffer(width: 64, height: 64)
+        let createDyn = Data([0x10, 0x02] + Array(GraphicsPipeline.channelName.utf8) + [0])
+        _ = try channels.receive(createDyn, framebuffer: &fb)
+
+        func makeSegment(_ build: (inout WireWriter) -> Void) -> Data {
+            var pdus = WireWriter()
+            build(&pdus)
+            var seg = Data([0xE0, 0x04]) // single, uncompressed
+            seg.append(pdus.data)
+            return Data([0x30, 0x02]) + seg
+        }
+
+        func appendPDU(_ pdus: inout WireWriter, _ cmdID: UInt16, _ body: (inout WireWriter) -> Void) {
+            var b = WireWriter()
+            body(&b)
+            pdus.u16le(cmdID); pdus.u16le(0); pdus.u32le(UInt32(8 + b.count)); pdus.bytes(b.data)
+        }
+
+        // Create surface 1 and map it at (10, 10), then recreate surface 1 and solid-fill before remapping.
+        let first = makeSegment { pdus in
+            appendPDU(&pdus, 0x0009) { w in w.u16le(1); w.u16le(16); w.u16le(16); w.u8(0x20) }
+            appendPDU(&pdus, 0x000F) { w in w.u16le(1); w.u16le(0); w.u32le(10); w.u32le(10) }
+        }
+        _ = try channels.receive(first, framebuffer: &fb)
+        _ = fb?.takeDamage()
+
+        let recreated = makeSegment { pdus in
+            appendPDU(&pdus, 0x0009) { w in w.u16le(1); w.u16le(32); w.u16le(32); w.u8(0x20) }
+            appendPDU(&pdus, 0x0004) { w in
+                w.u16le(1); w.u8(0x11); w.u8(0x22); w.u8(0x33); w.u8(0xFF)
+                w.u16le(1); w.u16le(0); w.u16le(0); w.u16le(4); w.u16le(4)
+            }
+        }
+        _ = try channels.receive(recreated, framebuffer: &fb)
+        #expect(fb?.hasDamage == false)
+    }
+
+    @Test func avc444SingleStreamIgnoresOversizedUnusedLength() throws {
+        var avc420 = WireWriter()
+        avc420.u32le(1) // 1 region
+        avc420.u16le(0); avc420.u16le(0); avc420.u16le(64); avc420.u16le(64)
+        avc420.bytes([0, 0, 0, 0, 0]) // quant metadata
+        avc420.bytes([0x00, 0x00, 0x00, 0x01, 0x65]) // dummy IDR NALU
+
+        var mainOnlyPayload = WireWriter()
+        mainOnlyPayload.u32le(0x4000_FFFF) // LC=1 with non-matching unused length
+        mainOnlyPayload.bytes(avc420.data)
+        guard case .mainOnly(let mainStream) = try H264Codec.parseAVC444(mainOnlyPayload.data) else {
+            Issue.record("expected mainOnly AVC444 stream")
+            return
+        }
+        #expect(mainStream.regionRects == [RDPRect(x: 0, y: 0, width: 64, height: 64)])
+        #expect(mainStream.bitstream == Data([0x00, 0x00, 0x00, 0x01, 0x65]))
+
+        var auxOnlyPayload = WireWriter()
+        auxOnlyPayload.u32le(0x8000_FFFF) // LC=2 with non-matching unused length
+        auxOnlyPayload.bytes(avc420.data)
+        guard case .auxiliaryOnly(let auxStream) = try H264Codec.parseAVC444(auxOnlyPayload.data) else {
+            Issue.record("expected auxiliaryOnly AVC444 stream")
+            return
+        }
+        #expect(auxStream.regionRects == [RDPRect(x: 0, y: 0, width: 64, height: 64)])
+    }
 }

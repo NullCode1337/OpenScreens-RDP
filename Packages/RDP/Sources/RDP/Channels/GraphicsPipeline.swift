@@ -259,7 +259,9 @@ struct GraphicsPipeline {
                 throw RDPError.malformed("an RDPGFX surface of \(width)x\(height)")
             }
             surfaces[surfaceID] = Surface(id: surfaceID, width: width, height: height, pixelFormat: pixelFormat)
+            mappings[surfaceID] = nil
             h264Decoders[surfaceID] = nil
+            progressiveContexts = progressiveContexts.filter { $0.key.surfaceID != surfaceID }
             return nil
 
         case CommandID.deleteSurface:

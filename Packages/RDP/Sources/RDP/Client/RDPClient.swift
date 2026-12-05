@@ -631,12 +631,16 @@ public actor RDPClient {
     private func transmit(_ events: [RDPInputEvent]) async throws {
         guard !events.isEmpty else { return }
         log?("input: \(events)")
-        if server.takesFastPathInput {
-            let pdu = InputPDU.fastPath(events)
-            statistics.bytesSent += pdu.count
-            try await stream.send(pdu)
-        } else {
-            try await sendIO(SharePDU.data(.input, shareID: shareID, source: userChannel, InputPDU.slowPathBody(events)))
+        // Fast-path numEvents and slow-path eventCount are capped per PDU; chunk large batches at 255.
+        for start in stride(from: 0, to: events.count, by: 255) {
+            let chunk = Array(events[start..<min(start + 255, events.count)])
+            if server.takesFastPathInput {
+                let pdu = InputPDU.fastPath(chunk)
+                statistics.bytesSent += pdu.count
+                try await stream.send(pdu)
+            } else {
+                try await sendIO(SharePDU.data(.input, shareID: shareID, source: userChannel, InputPDU.slowPathBody(chunk)))
+            }
         }
     }
 

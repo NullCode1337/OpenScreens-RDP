@@ -67,10 +67,14 @@ enum H264Codec {
             }
             return .both(main: try parseAVC420(mainData), auxiliary: try parseAVC420(r.rest()))
         case 1:
-            let mainData = firstLength > 0 ? try r.bytes(firstLength, "the AVC444 main stream") : r.rest()
+            let mainData = (firstLength > 0 && firstLength <= r.remaining)
+                ? try r.bytes(firstLength, "the AVC444 main stream")
+                : r.rest()
             return .mainOnly(try parseAVC420(mainData))
         case 2:
-            let auxData = firstLength > 0 ? try r.bytes(firstLength, "the AVC444 auxiliary stream") : r.rest()
+            let auxData = (firstLength > 0 && firstLength <= r.remaining)
+                ? try r.bytes(firstLength, "the AVC444 auxiliary stream")
+                : r.rest()
             return .auxiliaryOnly(try parseAVC420(auxData))
         default:
             throw RDPError.malformed("an invalid AVC444 LC value \(lc)")
